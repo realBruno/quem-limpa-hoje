@@ -3,7 +3,7 @@ import { LogOut, Users } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { api, type Apartment, type ApartmentSummary, type User } from '../api'
-import { ErrorBox, Loading } from '../ui'
+import { ErrorBox, Loading, useToast } from '../ui'
 
 export default function Home({ user }: { user: User }) {
   const qc = useQueryClient()
@@ -107,6 +107,62 @@ export default function Home({ user }: { user: User }) {
         {create.error && <ErrorBox error={create.error} />}
         <button className="btn" disabled={create.isPending}>Criar apartamento</button>
       </form>
+
+      <Account />
     </div>
+  )
+}
+
+function Account() {
+  const qc = useQueryClient()
+  const toast = useToast()
+  const password = useMutation({
+    mutationFn: (body: { current_password: string; new_password: string }) => api.post('/auth/password', body),
+    onSuccess: () => toast('Senha trocada. Os outros aparelhos vão pedir login de novo.'),
+  })
+  const logoutAll = useMutation({
+    mutationFn: () => api.post('/auth/logout-all'),
+    onSuccess: () => qc.resetQueries(),
+    onError: (e) => toast(e.message, 'error'),
+  })
+
+  const onPassword = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault()
+    const form = e.currentTarget
+    const data = new FormData(form)
+    password.mutate(
+      { current_password: String(data.get('current')), new_password: String(data.get('new')) },
+      { onSuccess: () => form.reset() },
+    )
+  }
+
+  return (
+    <details className="panel">
+      <summary>Minha conta</summary>
+      <form className="stack" style={{ marginTop: 14 }} onSubmit={onPassword}>
+        <label className="field">
+          Senha atual
+          <input className="input" name="current" type="password" required autoComplete="current-password" />
+        </label>
+        <label className="field">
+          Nova senha
+          <input className="input" name="new" type="password" required minLength={8} autoComplete="new-password" />
+          <span className="hint">Pelo menos 8 caracteres.</span>
+        </label>
+        {password.error && <ErrorBox error={password.error} />}
+        <button className="btn sm" disabled={password.isPending}>Trocar senha</button>
+      </form>
+      <div className="stack" style={{ marginTop: 20, gap: 8 }}>
+        <p className="hint">Perdeu o celular ou entrou num computador que não é seu? Isso encerra a sessão em todos os aparelhos, inclusive neste.</p>
+        <button
+          type="button"
+          className="btn ghost sm"
+          disabled={logoutAll.isPending}
+          onClick={() => confirm('Sair de todos os aparelhos?') && logoutAll.mutate()}
+        >
+          Sair de todos os aparelhos
+        </button>
+      </div>
+    </details>
   )
 }

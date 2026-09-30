@@ -119,6 +119,46 @@ def test_login_does_not_reveal_which_emails_exist(make_user):
     assert r1.json() == r2.json()
 
 
+def _second_device(client):
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    other = TestClient(app)
+    r = other.post("/api/auth/login", json={"email": client.me["email"], "password": "senha-forte-123"})
+    assert r.status_code == 200
+    return other
+
+
+def test_changing_password_ends_other_sessions(make_user):
+    c = make_user("Rita")
+    celular = _second_device(c)
+    wrong = c.post("/api/auth/password", json={"current_password": "errada", "new_password": "outra-senha-456"})
+    assert wrong.status_code == 400
+    r = c.post("/api/auth/password", json={"current_password": "senha-forte-123", "new_password": "outra-senha-456"})
+    assert r.status_code == 204
+    assert c.get("/api/auth/me").status_code == 200  # quem trocou continua logado
+    assert celular.get("/api/auth/me").status_code == 401
+    old = celular.post("/api/auth/login", json={"email": c.me["email"], "password": "senha-forte-123"})
+    assert old.status_code == 401
+
+
+def test_logout_all_ends_every_session(make_user):
+    c = make_user("Davi")
+    celular = _second_device(c)
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    stolen = {"Cookie": f"qlh_session={c.cookies.get('qlh_session')}"}
+    assert TestClient(app).get("/api/auth/me", headers=stolen).status_code == 200
+    assert c.post("/api/auth/logout-all").status_code == 204
+    assert c.get("/api/auth/me").status_code == 401
+    assert celular.get("/api/auth/me").status_code == 401
+    # Mesmo quem guardou o token antigo não entra mais
+    assert TestClient(app).get("/api/auth/me", headers=stolen).status_code == 401
+
+
 # ---------- Checklist ----------
 
 

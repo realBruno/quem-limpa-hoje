@@ -29,6 +29,11 @@ class LoginIn(BaseModel):
     password: Annotated[str, Field(max_length=128)]
 
 
+class PasswordChangeIn(BaseModel):
+    current_password: Annotated[str, Field(max_length=128)]
+    new_password: Annotated[str, Field(min_length=8, max_length=128)]
+
+
 class UserOut(ORM):
     id: int
     name: str
