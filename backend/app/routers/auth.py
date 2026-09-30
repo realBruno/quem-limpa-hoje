@@ -43,16 +43,22 @@ def login(data: LoginIn, request: Request, response: Response, db: Session = Dep
     s = get_settings()
     email = data.email.lower()
     ip = request.client.host if request.client else "?"
-    if not limiter.hit(f"login:{email}", s.login_attempts_per_window, s.rate_window_seconds) or not limiter.hit(
-        f"login-ip:{ip}", s.login_attempts_per_window * 5, s.rate_window_seconds
-    ):
+    n, window = s.login_attempts_per_window, s.rate_window_seconds
+    # Por e-mail+IP (limite apertado) e só por e-mail (bem mais folgado): assim
+    # alguém errando a senha de outra pessoa não bloqueia o login dela
+    allowed = (
+        limiter.hit(f"login:{email}:{ip}", n, window)
+        and limiter.hit(f"login-ip:{ip}", n * 5, window)
+        and limiter.hit(f"login:{email}", n * 10, window)
+    )
+    if not allowed:
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Muitas tentativas. Espere alguns minutos.")
     user = db.scalar(select(User).where(User.email == email))
     # Sempre roda o bcrypt, para o tempo de resposta não revelar se o e-mail existe
     ok = verify_password(data.password, user.password_hash if user else DUMMY_HASH)
     if not user or not ok:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "E-mail ou senha incorretos.")
-    limiter.reset(f"login:{email}")
+    limiter.reset(f"login:{email}:{ip}")
     _set_session(response, user.id)
     return user
 

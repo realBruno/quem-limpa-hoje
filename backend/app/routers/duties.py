@@ -19,7 +19,7 @@ from ..models import (
 from ..scheduling import Duty, compute_schedule, get_duty
 from ..schemas import CheckIn, DutyDetailOut, DutyItemOut, DutyOut, OverrideIn, TodayOut
 from ..views import active_count, active_member, bad_request, duty_out, get_rule, member_names
-from .feedback import feedback_out
+from .feedback import about_id, feedback_out
 
 router = APIRouter(prefix="/api/apartments/{apartment_id}", tags=["escala"])
 
@@ -46,6 +46,13 @@ def can_give_feedback(duty: Duty, me: Membership, today: date, members: int) -> 
         and not duty.cancelled
         and duty.date <= today <= duty.end_date + timedelta(days=FEEDBACK_WINDOW_DAYS)
     )
+
+
+def ensure_not_past(duty: Duty, today: date) -> None:
+    """O ajuste do admin vale de hoje em diante: o passado (quem limpou, a quem se
+    referem os apontamentos) não muda."""
+    if duty.end_date < today:
+        raise bad_request("Esse dia já passou. Dá para ajustar só de hoje em diante.")
 
 
 def load_duty(db: Session, me: Membership, rule_id: int, d: date) -> Duty:
@@ -98,11 +105,6 @@ def today_view(me: Membership = Depends(current_membership), db: Session = Depen
         ).all()
     )
     # Apontamentos publicados sobre dias meus, sem resposta, na última semana
-    mine = {
-        (d.rule.id, d.date)
-        for d in compute_schedule(db, apt.id, today - timedelta(days=14), today)
-        if d.membership_id == me.id
-    }
     fb = db.scalars(
         select(Feedback).where(
             Feedback.apartment_id == apt.id,
@@ -112,7 +114,7 @@ def today_view(me: Membership = Depends(current_membership), db: Session = Depen
             Feedback.reply.is_(None),
         )
     ).all()
-    new_feedback = sum(1 for f in fb if (f.rule_id, f.date) in mine)
+    new_feedback = sum(1 for f in fb if about_id(db, f) == me.id)
     return TodayOut(
         today=today,
         duties=[duty_out(d, names, me) for d in current],
@@ -198,6 +200,7 @@ def set_override(
 ):
     """Ajuste manual do admin: passar o dia para outra pessoa ou cancelar (ex.: feriado)."""
     duty = load_duty(db, me, rule_id, day)
+    ensure_not_past(duty, apartment_today(me.apartment))
     if data.membership_id is not None:
         active_member(db, me.apartment_id, data.membership_id)
     ov = db.scalar(select(DutyOverride).where(DutyOverride.rule_id == rule_id, DutyOverride.date == day))
@@ -218,6 +221,7 @@ def clear_override(
     rule_id: int, day: date, me: Membership = Depends(admin_membership), db: Session = Depends(get_db)
 ):
     duty = load_duty(db, me, rule_id, day)
+    ensure_not_past(duty, apartment_today(me.apartment))
     ov = db.scalar(select(DutyOverride).where(DutyOverride.rule_id == rule_id, DutyOverride.date == day))
     if ov is not None:
         db.delete(ov)
