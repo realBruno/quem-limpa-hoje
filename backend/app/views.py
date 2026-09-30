@@ -3,7 +3,7 @@
 from datetime import date
 
 from fastapi import HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .models import Membership, ScheduleRule, User
@@ -42,6 +42,12 @@ def duty_out(d: Duty, names: dict[int, str], me: Membership) -> DutyOut:
         checked=d.checked,
         total=d.total,
         is_mine=d.membership_id == me.id and not d.cancelled,
+    )
+
+
+def active_count(db: Session, apartment_id: int) -> int:
+    return db.scalar(
+        select(func.count()).where(Membership.apartment_id == apartment_id, Membership.active.is_(True))
     )
 
 

@@ -73,6 +73,9 @@ class User(Base):
     name: Mapped[str] = mapped_column(String(80))
     email: Mapped[str] = mapped_column(String(254), unique=True, index=True)
     password_hash: Mapped[str] = mapped_column(String(100))
+    # Vai no token. Aumentar invalida todas as sessões abertas (troca de senha,
+    # "sair de todos os aparelhos")
+    session_version: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
@@ -252,6 +255,9 @@ class Feedback(Base):
     rule_id: Mapped[int] = mapped_column(ForeignKey("schedule_rules.id"))
     date: Mapped[dt.date] = mapped_column(Date)
     item_id: Mapped[int | None] = mapped_column(ForeignKey("checklist_items.id"), nullable=True)
+    # Quem estava na vez quando o apontamento foi feito (NÃO é o autor). Fica gravado
+    # para uma troca ou ajuste posterior não passar o apontamento para outra pessoa.
+    about_id: Mapped[int | None] = mapped_column(ForeignKey("memberships.id"), nullable=True)
     text: Mapped[str] = mapped_column(Text)
     publish_at: Mapped[datetime] = mapped_column(DateTime, index=True)
     hidden: Mapped[bool] = mapped_column(Boolean, default=False)

@@ -18,14 +18,16 @@ from ..models import (
 )
 from ..scheduling import Duty, compute_schedule, get_duty
 from ..schemas import CheckIn, DutyDetailOut, DutyItemOut, DutyOut, OverrideIn, TodayOut
-from ..views import active_member, bad_request, duty_out, get_rule, member_names
-from .feedback import feedback_out
+from ..views import active_count, active_member, bad_request, duty_out, get_rule, member_names
+from .feedback import about_id, feedback_out
 
 router = APIRouter(prefix="/api/apartments/{apartment_id}", tags=["escala"])
 
 MAX_RANGE_DAYS = 62
 CHECK_GRACE_DAYS = 2  # pode marcar itens até 2 dias depois do fim
 FEEDBACK_WINDOW_DAYS = 7  # pode apontar algo até 7 dias depois
+# Com 2 moradores, quem é apontado sabe quem escreveu: o anonimato não existe
+MIN_MEMBERS_FOR_FEEDBACK = 3
 
 
 def can_check(duty: Duty, me: Membership, today: date) -> bool:
@@ -36,13 +38,21 @@ def can_check(duty: Duty, me: Membership, today: date) -> bool:
     )
 
 
-def can_give_feedback(duty: Duty, me: Membership, today: date) -> bool:
+def can_give_feedback(duty: Duty, me: Membership, today: date, members: int) -> bool:
     return (
-        duty.membership_id is not None
+        members >= MIN_MEMBERS_FOR_FEEDBACK
+        and duty.membership_id is not None
         and duty.membership_id != me.id
         and not duty.cancelled
         and duty.date <= today <= duty.end_date + timedelta(days=FEEDBACK_WINDOW_DAYS)
     )
+
+
+def ensure_not_past(duty: Duty, today: date) -> None:
+    """O ajuste do admin vale de hoje em diante: o passado (quem limpou, a quem se
+    referem os apontamentos) não muda."""
+    if duty.end_date < today:
+        raise bad_request("Esse dia já passou. Dá para ajustar só de hoje em diante.")
 
 
 def load_duty(db: Session, me: Membership, rule_id: int, d: date) -> Duty:
@@ -95,11 +105,6 @@ def today_view(me: Membership = Depends(current_membership), db: Session = Depen
         ).all()
     )
     # Apontamentos publicados sobre dias meus, sem resposta, na última semana
-    mine = {
-        (d.rule.id, d.date)
-        for d in compute_schedule(db, apt.id, today - timedelta(days=14), today)
-        if d.membership_id == me.id
-    }
     fb = db.scalars(
         select(Feedback).where(
             Feedback.apartment_id == apt.id,
@@ -109,7 +114,7 @@ def today_view(me: Membership = Depends(current_membership), db: Session = Depen
             Feedback.reply.is_(None),
         )
     ).all()
-    new_feedback = sum(1 for f in fb if (f.rule_id, f.date) in mine)
+    new_feedback = sum(1 for f in fb if about_id(db, f) == me.id)
     return TodayOut(
         today=today,
         duties=[duty_out(d, names, me) for d in current],
@@ -153,7 +158,7 @@ def duty_detail(
         duty=duty_out(duty, names, me),
         items=items,
         can_check=can_check(duty, me, today),
-        can_give_feedback=can_give_feedback(duty, me, today),
+        can_give_feedback=can_give_feedback(duty, me, today, active_count(db, me.apartment_id)),
         feedback=[feedback_out(db, f, names) for f in fbs],
     )
 
@@ -195,6 +200,7 @@ def set_override(
 ):
     """Ajuste manual do admin: passar o dia para outra pessoa ou cancelar (ex.: feriado)."""
     duty = load_duty(db, me, rule_id, day)
+    ensure_not_past(duty, apartment_today(me.apartment))
     if data.membership_id is not None:
         active_member(db, me.apartment_id, data.membership_id)
     ov = db.scalar(select(DutyOverride).where(DutyOverride.rule_id == rule_id, DutyOverride.date == day))
@@ -215,6 +221,7 @@ def clear_override(
     rule_id: int, day: date, me: Membership = Depends(admin_membership), db: Session = Depends(get_db)
 ):
     duty = load_duty(db, me, rule_id, day)
+    ensure_not_past(duty, apartment_today(me.apartment))
     ov = db.scalar(select(DutyOverride).where(DutyOverride.rule_id == rule_id, DutyOverride.date == day))
     if ov is not None:
         db.delete(ov)

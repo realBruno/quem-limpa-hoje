@@ -119,6 +119,62 @@ def test_login_does_not_reveal_which_emails_exist(make_user):
     assert r1.json() == r2.json()
 
 
+def _second_device(client):
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    other = TestClient(app)
+    r = other.post("/api/auth/login", json={"email": client.me["email"], "password": "senha-forte-123"})
+    assert r.status_code == 200
+    return other
+
+
+def test_changing_password_ends_other_sessions(make_user):
+    c = make_user("Rita")
+    celular = _second_device(c)
+    wrong = c.post("/api/auth/password", json={"current_password": "errada", "new_password": "outra-senha-456"})
+    assert wrong.status_code == 400
+    r = c.post("/api/auth/password", json={"current_password": "senha-forte-123", "new_password": "outra-senha-456"})
+    assert r.status_code == 204
+    assert c.get("/api/auth/me").status_code == 200  # quem trocou continua logado
+    assert celular.get("/api/auth/me").status_code == 401
+    old = celular.post("/api/auth/login", json={"email": c.me["email"], "password": "senha-forte-123"})
+    assert old.status_code == 401
+
+
+def test_logout_all_ends_every_session(make_user):
+    c = make_user("Davi")
+    celular = _second_device(c)
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    stolen = {"Cookie": f"qlh_session={c.cookies.get('qlh_session')}"}
+    assert TestClient(app).get("/api/auth/me", headers=stolen).status_code == 200
+    assert c.post("/api/auth/logout-all").status_code == 204
+    assert c.get("/api/auth/me").status_code == 401
+    assert celular.get("/api/auth/me").status_code == 401
+    # Mesmo quem guardou o token antigo não entra mais
+    assert TestClient(app).get("/api/auth/me", headers=stolen).status_code == 401
+
+
+def test_failed_logins_from_one_ip_do_not_lock_out_others(make_user):
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    vitima = make_user("Vitima")
+    email = vitima.me["email"]
+    atacante = TestClient(app, client=("10.0.0.66", 50000))
+    codes = [atacante.post("/api/auth/login", json={"email": email, "password": "chute-errado"}).status_code for _ in range(12)]
+    assert codes[:10] == [401] * 10
+    assert codes[10:] == [429, 429]
+    # A dona da conta, de outro IP, continua entrando
+    dona = TestClient(app, client=("10.0.0.7", 50000))
+    assert dona.post("/api/auth/login", json={"email": email, "password": "senha-forte-123"}).status_code == 200
+
+
 # ---------- Checklist ----------
 
 
@@ -262,12 +318,81 @@ def test_anonymous_feedback_is_published_in_batch(republica):
     assert r.json()["reply"] == "Limpei de novo hoje cedo"
 
 
+def test_feedback_stays_with_who_was_on_duty(republica):
+    base, p = republica["base"], republica["people"]
+    rid = rule_id(p["Bob"], base, "Banheiro")
+    r = p["Bob"].post(f"{base}/feedback", json={"rule_id": rid, "date": "2026-09-30", "text": "Faltou o box"})
+    assert r.status_code == 201
+    # Depois do apontamento, o admin passa o dia de Lucas para Carla
+    carla = next(m["id"] for m in p["Aline"].get(base).json()["members"] if m["name"] == "Carla")
+    r = p["Aline"].put(f"{base}/duties/{rid}/2026-09-30/override", json={"membership_id": carla})
+    assert r.status_code == 200
+
+    clock.set_now(datetime(2026, 9, 30, 23, 30, tzinfo=timezone.utc))
+    fb = p["Aline"].get(f"{base}/feedback").json()[0]
+    assert fb["about"]["name"] == "Lucas"
+    assert p["Carla"].post(f"{base}/feedback/{fb['id']}/reply", json={"text": "x"}).status_code == 403
+    assert p["Lucas"].post(f"{base}/feedback/{fb['id']}/reply", json={"text": "Vou refazer"}).status_code == 200
+
+
+def test_admin_cannot_rewrite_past_duties(republica):
+    base, p = republica["base"], republica["people"]
+    rid = rule_id(p["Aline"], base, "Banheiro")
+    bob = next(m["id"] for m in p["Aline"].get(base).json()["members"] if m["name"] == "Bob")
+    clock.set_now(datetime(2026, 10, 7, 13, 0, tzinfo=timezone.utc))  # quarta seguinte
+    past = p["Aline"].put(f"{base}/duties/{rid}/2026-09-30/override", json={"membership_id": bob})
+    assert past.status_code == 400
+    assert p["Aline"].delete(f"{base}/duties/{rid}/2026-09-30/override").status_code == 400
+    today = p["Aline"].put(f"{base}/duties/{rid}/2026-10-07/override", json={"cancelled": True})
+    assert today.status_code == 200
+
+
 def test_cannot_give_feedback_on_own_or_future_duty(republica):
     base, p = republica["base"], republica["people"]
     rid = rule_id(p["Lucas"], base, "Banheiro")
     own = p["Lucas"].post(f"{base}/feedback", json={"rule_id": rid, "date": "2026-09-30", "text": "teste"})
     future = p["Bob"].post(f"{base}/feedback", json={"rule_id": rid, "date": "2026-10-07", "text": "teste"})
     assert own.status_code == future.status_code == 400
+
+
+def test_no_anonymous_feedback_with_two_members(make_user):
+    ana, beto = make_user("Ana"), make_user("Beto")
+    apt = ana.post("/api/apartments", json={"name": "Apto 101", "preset": "republica"}).json()
+    base = f"/api/apartments/{apt['id']}"
+    assert beto.post("/api/apartments/join", json={"code": apt["invite_code"]}).status_code == 200
+    rid = rule_id(ana, base, "Banheiro")
+    # Quem não está na vez tenta apontar sobre a outra pessoa
+    on_duty = ana.get(f"{base}/duties/{rid}/2026-09-30").json()["duty"]["assignee"]["name"]
+    other = ana if on_duty == "Beto" else beto
+    assert other.get(f"{base}/duties/{rid}/2026-09-30").json()["can_give_feedback"] is False
+    r = other.post(f"{base}/feedback", json={"rule_id": rid, "date": "2026-09-30", "text": "Faltou o box"})
+    assert r.status_code == 400
+    assert "3 moradores" in r.json()["detail"]
+
+
+def test_feedback_is_rate_limited_per_day(republica):
+    base, p = republica["base"], republica["people"]
+    rid = rule_id(p["Bob"], base, "Banheiro")
+    body = {"rule_id": rid, "date": "2026-09-30", "text": "Faltou o box"}
+    codes = [p["Bob"].post(f"{base}/feedback", json=body).status_code for _ in range(6)]
+    assert codes == [201] * 5 + [429]
+    assert p["Carla"].post(f"{base}/feedback", json=body).status_code == 201
+
+
+def test_feedback_posts_are_not_access_logged():
+    import logging
+
+    from app.main import HideFeedbackPosts
+
+    def record(method, path):
+        return logging.LogRecord("uvicorn.access", logging.INFO, "", 0, '%s - "%s %s HTTP/%s" %d',
+                                 ("10.0.0.7:5000", method, path, "1.1", 201), None)
+
+    f = HideFeedbackPosts()
+    assert not f.filter(record("POST", "/api/apartments/3/feedback"))
+    assert f.filter(record("GET", "/api/apartments/3/feedback"))
+    assert f.filter(record("POST", "/api/apartments/3/feedback/abc/reply"))
+    assert f.filter(record("POST", "/api/auth/login"))
 
 
 def test_admin_can_hide_feedback(republica):
@@ -291,6 +416,17 @@ def test_leaving_removes_from_future_rotation(republica):
     s = p["Aline"].get(f"{base}/schedule", params={"start": "2026-09-30", "end": "2026-11-30"}).json()
     assert all(d["assignee"] is None or d["assignee"]["name"] != "Bob" for d in s)
     assert p["Bob"].get(base).status_code == 404
+
+
+def test_removed_member_cannot_rejoin_with_old_code(republica):
+    base, p = republica["base"], republica["people"]
+    old = republica["apt"]["invite_code"]
+    bob_id = next(m["id"] for m in p["Aline"].get(base).json()["members"] if m["name"] == "Bob")
+    assert p["Aline"].delete(f"{base}/members/{bob_id}").status_code == 204
+    assert p["Bob"].post("/api/apartments/join", json={"code": old}).status_code == 404
+    new = p["Aline"].get(base).json()["invite_code"]
+    assert new != old
+    assert p["Bob"].post("/api/apartments/join", json={"code": new}).status_code == 200
 
 
 def test_last_admin_cannot_leave_without_successor(republica):

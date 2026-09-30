@@ -7,17 +7,17 @@ from ..db import get_db
 from ..deps import current_user
 from ..models import User
 from ..ratelimit import limiter
-from ..schemas import LoginIn, RegisterIn, UserOut
+from ..schemas import LoginIn, PasswordChangeIn, RegisterIn, UserOut
 from ..security import DUMMY_HASH, create_token, hash_password, verify_password
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
 
-def _set_session(response: Response, user_id: int) -> None:
+def _set_session(response: Response, user: User) -> None:
     s = get_settings()
     response.set_cookie(
         s.cookie_name,
-        create_token(user_id),
+        create_token(user.id, user.session_version),
         max_age=s.token_ttl_hours * 3600,
         httponly=True,  # JavaScript não lê o token (protege contra XSS)
         samesite="lax",  # não vai em POSTs de outros sites (protege contra CSRF)
@@ -34,7 +34,7 @@ def register(data: RegisterIn, response: Response, db: Session = Depends(get_db)
     user = User(name=data.name, email=email, password_hash=hash_password(data.password))
     db.add(user)
     db.commit()
-    _set_session(response, user.id)
+    _set_session(response, user)
     return user
 
 
@@ -43,22 +43,53 @@ def login(data: LoginIn, request: Request, response: Response, db: Session = Dep
     s = get_settings()
     email = data.email.lower()
     ip = request.client.host if request.client else "?"
-    if not limiter.hit(f"login:{email}", s.login_attempts_per_window, s.rate_window_seconds) or not limiter.hit(
-        f"login-ip:{ip}", s.login_attempts_per_window * 5, s.rate_window_seconds
-    ):
+    n, window = s.login_attempts_per_window, s.rate_window_seconds
+    # Por e-mail+IP (limite apertado) e só por e-mail (bem mais folgado): assim
+    # alguém errando a senha de outra pessoa não bloqueia o login dela
+    allowed = (
+        limiter.hit(f"login:{email}:{ip}", n, window)
+        and limiter.hit(f"login-ip:{ip}", n * 5, window)
+        and limiter.hit(f"login:{email}", n * 10, window)
+    )
+    if not allowed:
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Muitas tentativas. Espere alguns minutos.")
     user = db.scalar(select(User).where(User.email == email))
     # Sempre roda o bcrypt, para o tempo de resposta não revelar se o e-mail existe
     ok = verify_password(data.password, user.password_hash if user else DUMMY_HASH)
     if not user or not ok:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "E-mail ou senha incorretos.")
-    limiter.reset(f"login:{email}")
-    _set_session(response, user.id)
+    limiter.reset(f"login:{email}:{ip}")
+    _set_session(response, user)
     return user
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
 def logout(response: Response):
+    response.delete_cookie(get_settings().cookie_name, path="/")
+
+
+@router.post("/password", status_code=status.HTTP_204_NO_CONTENT)
+def change_password(
+    data: PasswordChangeIn, response: Response, user: User = Depends(current_user), db: Session = Depends(get_db)
+):
+    """Troca a senha e derruba as outras sessões; esta continua aberta com um token novo."""
+    s = get_settings()
+    if not limiter.hit(f"password:{user.id}", s.login_attempts_per_window, s.rate_window_seconds):
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Muitas tentativas. Espere alguns minutos.")
+    if not verify_password(data.current_password, user.password_hash):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "A senha atual não confere.")
+    user.password_hash = hash_password(data.new_password)
+    user.session_version += 1
+    db.commit()
+    limiter.reset(f"password:{user.id}")
+    _set_session(response, user)
+
+
+@router.post("/logout-all", status_code=status.HTTP_204_NO_CONTENT)
+def logout_all(response: Response, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Encerra a sessão em todos os aparelhos (ex.: celular perdido)."""
+    user.session_version += 1
+    db.commit()
     response.delete_cookie(get_settings().cookie_name, path="/")
 
 
