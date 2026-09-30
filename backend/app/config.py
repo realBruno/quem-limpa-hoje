@@ -18,6 +18,15 @@ class Settings(BaseSettings):
     cookie_name: str = "qlh_session"
     cookie_secure: bool = False  # True em produção (HTTPS)
     cors_origins: list[str] = ["http://localhost:5173"]
+    # Endereço público do site, usado nos links dos e-mails
+    app_url: str = "http://localhost:5173"
+
+    # E-mail (SMTP). Sem SMTP_HOST, os e-mails vão para o log (ver mailer.py)
+    smtp_host: str = ""
+    smtp_port: int = 587  # 587 = STARTTLS; 465 = SSL direto
+    smtp_user: str = ""
+    smtp_password: str = ""
+    smtp_from: str = "Quem limpa hoje? <nao-responda@localhost>"
 
     # Limites de tentativas (em memória; em produção, mover para Redis)
     join_attempts_per_window: int = 10

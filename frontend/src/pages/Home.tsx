@@ -49,6 +49,8 @@ export default function Home({ user }: { user: User }) {
         <button className="btn ghost sm" onClick={logout}><LogOut size={16} aria-hidden /> Sair</button>
       </header>
 
+      {!user.email_verified && <VerifyBanner email={user.email} />}
+
       <section className="stack">
         <h1>Oi, {user.name.split(' ')[0]}</h1>
         {apts.isPending ? <Loading /> : apts.error ? <ErrorBox error={apts.error} /> : apts.data.length ? (
@@ -109,6 +111,26 @@ export default function Home({ user }: { user: User }) {
       </form>
 
       <Account />
+    </div>
+  )
+}
+
+function VerifyBanner({ email }: { email: string }) {
+  const toast = useToast()
+  const resend = useMutation({
+    mutationFn: () => api.post('/auth/verify/resend'),
+    onSuccess: () => toast('Link enviado. Confira também o spam.'),
+    onError: (e) => toast(e.message, 'error'),
+  })
+  return (
+    <div className="panel stack" style={{ gap: 8 }} role="status">
+      <strong>Confirme seu e-mail</strong>
+      <p className="hint">
+        Enviamos um link para {email}. Com o e-mail confirmado, dá para recuperar a senha se você esquecer.
+      </p>
+      <button type="button" className="btn ghost sm" disabled={resend.isPending} onClick={() => resend.mutate()}>
+        Reenviar link
+      </button>
     </div>
   )
 }
