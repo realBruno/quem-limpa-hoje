@@ -1,0 +1,11 @@
+{
+  "name": "Quem limpa hoje?",
+  "short_name": "Quem limpa",
+  "description": "Escala de limpeza do apartamento",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#F8F6FC",
+  "theme_color": "#7B5CD6",
+  "lang": "pt-BR",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}

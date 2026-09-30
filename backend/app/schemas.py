@@ -1,0 +1,320 @@
+import uuid
+from datetime import date, datetime
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, StringConstraints, field_validator
+
+from .models import Role, RotationUnit, RuleMode, SwapKind, SwapStatus
+
+Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
+ShortText = Annotated[str, StringConstraints(strip_whitespace=True, max_length=280)]
+Weekday = Annotated[int, Field(ge=0, le=6)]
+
+
+class ORM(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+
+# ---------- Autenticação ----------
+
+
+class RegisterIn(BaseModel):
+    name: Name
+    email: EmailStr
+    password: Annotated[str, Field(min_length=8, max_length=128)]
+
+
+class LoginIn(BaseModel):
+    email: EmailStr
+    password: Annotated[str, Field(max_length=128)]
+
+
+class UserOut(ORM):
+    id: int
+    name: str
+    email: str
+
+
+# ---------- Apartamentos e membros ----------
+
+
+class ApartmentCreate(BaseModel):
+    name: Name
+    timezone: str = "America/Bahia"
+    preset: Literal["republica", "vazio"] = "republica"
+
+    @field_validator("timezone")
+    @classmethod
+    def valid_tz(cls, v: str) -> str:
+        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+        try:
+            ZoneInfo(v)
+        except (ZoneInfoNotFoundError, ValueError) as e:
+            raise ValueError("Fuso horário inválido.") from e
+        return v
+
+
+class ApartmentUpdate(BaseModel):
+    name: Name | None = None
+    feedback_publish_hour: Annotated[int, Field(ge=0, le=23)] | None = None
+
+
+class JoinIn(BaseModel):
+    code: Annotated[str, StringConstraints(strip_whitespace=True, min_length=4, max_length=20)]
+
+
+class MemberOut(BaseModel):
+    id: int  # membership id
+    user_id: int
+    name: str
+    role: Role
+    covered_for_others: int = 0
+    was_covered: int = 0
+
+
+class ApartmentSummary(BaseModel):
+    id: int
+    name: str
+    role: Role
+    members: int
+
+
+class ApartmentOut(BaseModel):
+    id: int
+    name: str
+    timezone: str
+    feedback_publish_hour: int
+    invite_code: str | None  # só para admins
+    me: MemberOut
+    members: list[MemberOut]
+    today: date
+
+
+class RoleIn(BaseModel):
+    role: Role
+
+
+# ---------- Checklists ----------
+
+
+class ItemIn(BaseModel):
+    id: int | None = None
+    text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=160)]
+
+
+class TemplateIn(BaseModel):
+    name: Name
+    items: Annotated[list[ItemIn], Field(max_length=50)] = []
+
+
+class ItemOut(ORM):
+    id: int
+    text: str
+
+
+class TemplateOut(BaseModel):
+    id: int
+    name: str
+    items: list[ItemOut]
+
+
+# ---------- Regras ----------
+
+
+class SlotIn(BaseModel):
+    membership_id: int
+    weekday: Weekday | None = None
+
+
+class RuleIn(BaseModel):
+    name: Name
+    template_id: int
+    mode: RuleMode
+    days_of_week: list[Weekday] = []
+    duration_days: Annotated[int, Field(ge=1, le=7)] = 1
+    rotation_unit: RotationUnit = RotationUnit.week
+    period: Annotated[int, Field(ge=1, le=12)] = 1
+    offset: Annotated[int, Field(ge=0, le=50)] = 0
+    anchor_date: date | None = None
+    self_pick: bool = True
+    auto_include_new: bool = True
+    slots: list[SlotIn] = []
+
+
+class RuleUpdate(BaseModel):
+    """Só os campos enviados são alterados."""
+
+    name: Name | None = None
+    template_id: int | None = None
+    days_of_week: list[Weekday] | None = None
+    duration_days: Annotated[int, Field(ge=1, le=7)] | None = None
+    rotation_unit: RotationUnit | None = None
+    period: Annotated[int, Field(ge=1, le=12)] | None = None
+    offset: Annotated[int, Field(ge=0, le=50)] | None = None
+    self_pick: bool | None = None
+    auto_include_new: bool | None = None
+    slots: list[SlotIn] | None = None
+
+
+class SlotOut(BaseModel):
+    membership_id: int
+    name: str
+    weekday: int | None
+
+
+class RuleOut(BaseModel):
+    id: int
+    name: str
+    template_id: int
+    template_name: str
+    mode: RuleMode
+    days_of_week: list[int]
+    duration_days: int
+    rotation_unit: RotationUnit
+    period: int
+    offset: int
+    anchor_date: date
+    valid_from: date
+    self_pick: bool
+    auto_include_new: bool
+    slots: list[SlotOut]
+    next_date: date | None
+    next_person: str | None
+
+
+class MyDayIn(BaseModel):
+    weekday: Weekday | None
+
+
+class CurrentPersonIn(BaseModel):
+    membership_id: int
+    linked_rule_ids: list[int] = []
+
+
+# ---------- Escala e dias de limpeza ----------
+
+
+class PersonRef(BaseModel):
+    membership_id: int
+    name: str
+
+
+class DutyOut(BaseModel):
+    rule_id: int
+    rule_name: str
+    template_name: str
+    date: date
+    end_date: date
+    assignee: PersonRef | None
+    original_assignee: PersonRef | None
+    reassigned: bool
+    cancelled: bool
+    note: str | None
+    checked: int
+    total: int
+    is_mine: bool
+
+
+class TodayOut(BaseModel):
+    today: date
+    duties: list[DutyOut]
+    my_next: DutyOut | None
+    week: list[DutyOut]
+    pending_swaps_for_me: int
+    new_feedback: int
+
+
+class DutyItemOut(BaseModel):
+    id: int
+    text: str
+    checked: bool
+    checked_by: str | None
+
+
+class FeedbackOut(BaseModel):
+    id: uuid.UUID
+    rule_id: int
+    rule_name: str
+    date: date
+    item_text: str | None
+    text: str
+    published_on: date
+    reply: str | None
+    hidden: bool
+    about: PersonRef | None
+
+
+class DutyDetailOut(BaseModel):
+    duty: DutyOut
+    items: list[DutyItemOut]
+    can_check: bool
+    can_give_feedback: bool
+    feedback: list[FeedbackOut]
+
+
+class CheckIn(BaseModel):
+    checked: bool
+
+
+class OverrideIn(BaseModel):
+    """Ajuste manual do admin num dia específico."""
+
+    membership_id: int | None = None
+    cancelled: bool = False
+    note: ShortText | None = None
+
+
+# ---------- Trocas ----------
+
+
+class SwapIn(BaseModel):
+    kind: SwapKind
+    rule_id: int
+    date: date
+    target_id: int | None = None
+    counter_rule_id: int | None = None
+    counter_date: date | None = None
+    reason: ShortText | None = None
+
+
+class SwapOut(BaseModel):
+    id: int
+    kind: SwapKind
+    status: SwapStatus
+    requester: PersonRef
+    target: PersonRef | None
+    rule_name: str
+    rule_id: int
+    date: date
+    counter_rule_name: str | None
+    counter_rule_id: int | None
+    counter_date: date | None
+    reason: str | None
+    created_at: datetime
+    resolved_by: PersonRef | None
+    can_accept: bool
+    can_cancel: bool
+
+
+# ---------- Apontamentos ----------
+
+
+class FeedbackIn(BaseModel):
+    rule_id: int
+    date: date
+    item_id: int | None = None
+    text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=500)]
+
+
+class FeedbackCreated(BaseModel):
+    publish_at: datetime
+    message: str
+
+
+class ReplyIn(BaseModel):
+    text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
+
+
+class HideIn(BaseModel):
+    hidden: bool

@@ -1,0 +1,35 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: qlh
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-qlh}
+      POSTGRES_DB: qlh
+    ports:
+      - "127.0.0.1:5432:5432"  # só acessível desta máquina (para rodar a API fora do Docker)
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U qlh"]
+      interval: 3s
+      retries: 20
+
+  api:
+    build: ./backend
+    environment:
+      DATABASE_URL: postgresql+psycopg://qlh:${POSTGRES_PASSWORD:-qlh}@db:5432/qlh
+      JWT_SECRET: ${JWT_SECRET:-dev-only-troque-este-segredo-em-producao-0000}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+    depends_on:
+      db:
+        condition: service_healthy
+
+  web:
+    build: ./frontend
+    ports:
+      - "${WEB_PORT:-8080}:80"
+    depends_on:
+      - api
+
+volumes:
+  pgdata:

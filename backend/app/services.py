@@ -1,0 +1,234 @@
+"""Regras de negócio que mexem em várias tabelas de uma vez."""
+
+from dataclasses import dataclass
+from datetime import date, timedelta
+
+from sqlalchemy import or_, select, update
+from sqlalchemy.orm import Session
+
+from .models import (
+    ChecklistItem,
+    ChecklistTemplate,
+    DutyCheck,
+    DutyOverride,
+    Feedback,
+    Membership,
+    RotationUnit,
+    RuleMode,
+    RuleSlot,
+    ScheduleRule,
+    SwapRequest,
+    SwapStatus,
+)
+from .scheduling import base_assignee, occurrence_dates
+
+RULE_FIELDS = (
+    "name",
+    "template_id",
+    "mode",
+    "days_of_week",
+    "duration_days",
+    "rotation_unit",
+    "period",
+    "offset",
+    "anchor_date",
+    "self_pick",
+    "auto_include_new",
+)
+
+
+@dataclass
+class SlotSpec:
+    membership_id: int
+    weekday: int | None = None
+
+
+def _next_assignee(rule: ScheduleRule, today: date) -> int | None:
+    """Quem a regra designa para a próxima ocorrência a partir de hoje."""
+    for d in occurrence_dates(rule, today, today + timedelta(days=120)):
+        return base_assignee(rule, d)
+    return None
+
+
+def update_rule(
+    db: Session,
+    rule: ScheduleRule,
+    today: date,
+    changes: dict | None = None,
+    slots: list[SlotSpec] | None = None,
+) -> ScheduleRule:
+    """Altera uma regra sem reescrever o passado.
+
+    Se a regra já estava em vigor antes de hoje, ela é encerrada ontem e uma
+    nova versão começa hoje. Trocas, marcações e apontamentos de hoje em diante
+    migram para a nova versão.
+
+    Rodízios usam aritmética a partir da data-âncora; mudar os participantes pode
+    mudar de quem é a vez. Para corrigir, use `set_current_person`, que ajusta o
+    offset (e pode aplicar o mesmo ajuste a regras ligadas, como fim de semana e
+    banheiro, mantendo a relação entre elas).
+    """
+    changes = dict(changes or {})
+
+    if rule.valid_from >= today:
+        target = rule
+    else:
+        target = ScheduleRule(
+            apartment_id=rule.apartment_id,
+            valid_from=today,
+            valid_until=rule.valid_until,
+            **{f: getattr(rule, f) for f in RULE_FIELDS},
+        )
+        db.add(target)
+        if slots is None:
+            slots = [SlotSpec(s.membership_id, s.weekday) for s in rule.slots]
+        rule.valid_until = today - timedelta(days=1)
+        db.flush()
+        _migrate_future(db, rule.id, target.id, today)
+
+    for field, value in changes.items():
+        setattr(target, field, value)
+
+    if slots is not None:
+        target.slots.clear()
+        db.flush()
+        for pos, spec in enumerate(slots):
+            target.slots.append(
+                RuleSlot(membership_id=spec.membership_id, position=pos, weekday=spec.weekday)
+            )
+    db.flush()
+    return target
+
+
+def set_current_person(
+    db: Session,
+    rule: ScheduleRule,
+    membership_id: int,
+    today: date,
+    linked: list[ScheduleRule] | None = None,
+) -> ScheduleRule:
+    """Faz `membership_id` ser a pessoa da próxima ocorrência do rodízio.
+
+    O mesmo deslocamento é aplicado às regras em `linked`, preservando relações
+    como "o banheiro de quarta é de quem pega o fim de semana seguinte".
+    """
+    ids = [s.membership_id for s in sorted(rule.slots, key=lambda s: s.position)]
+    if rule.mode != RuleMode.rotation or membership_id not in ids:
+        raise ValueError("A pessoa precisa participar deste rodízio.")
+    current = _next_assignee(rule, today)
+    if current is None:
+        raise ValueError("Esta regra não tem ocorrências nos próximos meses.")
+    delta = ids.index(membership_id) - ids.index(current)
+    result = rule
+    for r in [rule, *(linked or [])]:
+        if r.mode != RuleMode.rotation or not r.slots:
+            continue
+        n = len(r.slots)
+        new = update_rule(db, r, today, changes={"offset": ((r.offset or 0) + delta) % n})
+        if r is rule:
+            result = new
+    return result
+
+
+def _migrate_future(db: Session, old_id: int, new_id: int, today: date) -> None:
+    for model in (DutyOverride, DutyCheck, Feedback):
+        db.execute(
+            update(model)
+            .where(model.rule_id == old_id, model.date >= today)
+            .values(rule_id=new_id)
+        )
+    db.execute(
+        update(SwapRequest)
+        .where(
+            SwapRequest.rule_id == old_id,
+            SwapRequest.date >= today,
+            SwapRequest.status == SwapStatus.pending,
+        )
+        .values(rule_id=new_id)
+    )
+    db.execute(
+        update(SwapRequest)
+        .where(
+            SwapRequest.counter_rule_id == old_id,
+            SwapRequest.counter_date >= today,
+            SwapRequest.status == SwapStatus.pending,
+        )
+        .values(counter_rule_id=new_id)
+    )
+
+
+def current_rules(db: Session, apartment_id: int, today: date) -> list[ScheduleRule]:
+    """Regras vigentes hoje ou que começam no futuro."""
+    return list(
+        db.scalars(
+            select(ScheduleRule)
+            .where(
+                ScheduleRule.apartment_id == apartment_id,
+                or_(ScheduleRule.valid_until.is_(None), ScheduleRule.valid_until >= today),
+            )
+            .order_by(ScheduleRule.id)
+        )
+    )
+
+
+def add_member_to_rules(db: Session, membership: Membership, today: date) -> None:
+    for rule in current_rules(db, membership.apartment_id, today):
+        if not rule.auto_include_new:
+            continue
+        if any(s.membership_id == membership.id for s in rule.slots):
+            continue
+        slots = [SlotSpec(s.membership_id, s.weekday) for s in rule.slots]
+        slots.append(SlotSpec(membership.id, None))
+        update_rule(db, rule, today, slots=slots)
+
+
+def remove_member(db: Session, membership: Membership, today: date) -> None:
+    """Desativa o membro, tira das escalas daqui para frente e cancela pendências."""
+    membership.active = False
+    for rule in current_rules(db, membership.apartment_id, today):
+        if any(s.membership_id == membership.id for s in rule.slots):
+            slots = [
+                SlotSpec(s.membership_id, s.weekday)
+                for s in rule.slots
+                if s.membership_id != membership.id
+            ]
+            update_rule(db, rule, today, slots=slots)
+    # Dias futuros que ele tinha assumido por troca voltam para a regra
+    for ov in db.scalars(
+        select(DutyOverride).where(
+            DutyOverride.membership_id == membership.id, DutyOverride.date >= today
+        )
+    ):
+        db.delete(ov)
+    db.execute(
+        update(SwapRequest)
+        .where(
+            SwapRequest.status == SwapStatus.pending,
+            or_(
+                SwapRequest.requester_id == membership.id,
+                SwapRequest.target_id == membership.id,
+            ),
+        )
+        .values(status=SwapStatus.cancelled)
+    )
+    db.flush()
+
+
+def replace_items(db: Session, template: ChecklistTemplate, items: list[dict]) -> None:
+    """Sincroniza os itens de um checklist. Itens removidos ficam inativos (histórico)."""
+    existing = {i.id: i for i in template.items}
+    keep: set[int] = set()
+    for pos, data in enumerate(items):
+        item_id = data.get("id")
+        if item_id is not None and item_id in existing:
+            item = existing[item_id]
+            item.text = data["text"]
+            item.position = pos
+            item.active = True
+            keep.add(item_id)
+        else:
+            db.add(ChecklistItem(template=template, text=data["text"], position=pos))
+    for item_id, item in existing.items():
+        if item_id not in keep:
+            item.active = False
+    db.flush()

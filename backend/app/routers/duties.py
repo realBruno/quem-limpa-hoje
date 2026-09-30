@@ -1,0 +1,223 @@
+from datetime import date, timedelta
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from .. import clock
+from ..db import get_db
+from ..deps import admin_membership, apartment_today, current_membership
+from ..models import (
+    ChecklistItem,
+    DutyCheck,
+    DutyOverride,
+    Feedback,
+    Membership,
+    SwapRequest,
+    SwapStatus,
+)
+from ..scheduling import Duty, compute_schedule, get_duty
+from ..schemas import CheckIn, DutyDetailOut, DutyItemOut, DutyOut, OverrideIn, TodayOut
+from ..views import active_member, bad_request, duty_out, get_rule, member_names
+from .feedback import feedback_out
+
+router = APIRouter(prefix="/api/apartments/{apartment_id}", tags=["escala"])
+
+MAX_RANGE_DAYS = 62
+CHECK_GRACE_DAYS = 2  # pode marcar itens até 2 dias depois do fim
+FEEDBACK_WINDOW_DAYS = 7  # pode apontar algo até 7 dias depois
+
+
+def can_check(duty: Duty, me: Membership, today: date) -> bool:
+    return (
+        duty.membership_id == me.id
+        and not duty.cancelled
+        and duty.date <= today <= duty.end_date + timedelta(days=CHECK_GRACE_DAYS)
+    )
+
+
+def can_give_feedback(duty: Duty, me: Membership, today: date) -> bool:
+    return (
+        duty.membership_id is not None
+        and duty.membership_id != me.id
+        and not duty.cancelled
+        and duty.date <= today <= duty.end_date + timedelta(days=FEEDBACK_WINDOW_DAYS)
+    )
+
+
+def load_duty(db: Session, me: Membership, rule_id: int, d: date) -> Duty:
+    rule = get_rule(db, me.apartment_id, rule_id)
+    duty = get_duty(db, rule, d)
+    if duty is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Não há limpeza dessa regra nessa data.")
+    return duty
+
+
+@router.get("/schedule", response_model=list[DutyOut])
+def schedule(
+    start: date | None = Query(None),
+    end: date | None = Query(None),
+    me: Membership = Depends(current_membership),
+    db: Session = Depends(get_db),
+):
+    today = apartment_today(me.apartment)
+    start = start or today
+    end = end or start + timedelta(days=27)
+    if end < start or (end - start).days > MAX_RANGE_DAYS:
+        raise bad_request(f"Intervalo inválido (máximo de {MAX_RANGE_DAYS} dias).")
+    names = member_names(db, me.apartment_id)
+    return [duty_out(d, names, me) for d in compute_schedule(db, me.apartment_id, start, end)]
+
+
+@router.get("/today", response_model=TodayOut)
+def today_view(me: Membership = Depends(current_membership), db: Session = Depends(get_db)):
+    apt = me.apartment
+    today = apartment_today(apt)
+    names = member_names(db, apt.id)
+    # Olha 6 dias para trás para pegar ocorrências de vários dias (fim de semana) em andamento
+    window = compute_schedule(db, apt.id, today - timedelta(days=6), today + timedelta(days=45))
+    current = [d for d in window if d.date <= today <= d.end_date]
+    week_end = today + timedelta(days=6)
+    week = [d for d in window if today <= d.date <= week_end]
+    my_next = next(
+        (d for d in window if d.membership_id == me.id and not d.cancelled and d.end_date >= today),
+        None,
+    )
+    pending = len(
+        db.scalars(
+            select(SwapRequest.id).where(
+                SwapRequest.apartment_id == apt.id,
+                SwapRequest.status == SwapStatus.pending,
+                SwapRequest.requester_id != me.id,
+                (SwapRequest.target_id == me.id) | (SwapRequest.target_id.is_(None)),
+                SwapRequest.date >= today,
+            )
+        ).all()
+    )
+    # Apontamentos publicados sobre dias meus, sem resposta, na última semana
+    mine = {
+        (d.rule.id, d.date)
+        for d in compute_schedule(db, apt.id, today - timedelta(days=14), today)
+        if d.membership_id == me.id
+    }
+    fb = db.scalars(
+        select(Feedback).where(
+            Feedback.apartment_id == apt.id,
+            Feedback.publish_at <= clock.utcnow_naive(),
+            Feedback.publish_at >= clock.utcnow_naive() - timedelta(days=7),
+            Feedback.hidden.is_(False),
+            Feedback.reply.is_(None),
+        )
+    ).all()
+    new_feedback = sum(1 for f in fb if (f.rule_id, f.date) in mine)
+    return TodayOut(
+        today=today,
+        duties=[duty_out(d, names, me) for d in current],
+        my_next=duty_out(my_next, names, me) if my_next else None,
+        week=[duty_out(d, names, me) for d in week],
+        pending_swaps_for_me=pending,
+        new_feedback=new_feedback,
+    )
+
+
+@router.get("/duties/{rule_id}/{day}", response_model=DutyDetailOut)
+def duty_detail(
+    rule_id: int, day: date, me: Membership = Depends(current_membership), db: Session = Depends(get_db)
+):
+    today = apartment_today(me.apartment)
+    duty = load_duty(db, me, rule_id, day)
+    names = member_names(db, me.apartment_id)
+    checks = {
+        c.item_id: c
+        for c in db.scalars(select(DutyCheck).where(DutyCheck.rule_id == rule_id, DutyCheck.date == day))
+    }
+    items = [
+        DutyItemOut(
+            id=i.id,
+            text=i.text,
+            checked=i.id in checks,
+            checked_by=names.get(checks[i.id].membership_id) if i.id in checks else None,
+        )
+        for i in duty.rule.template.items
+        if i.active
+    ]
+    fbs = db.scalars(
+        select(Feedback).where(
+            Feedback.rule_id == rule_id,
+            Feedback.date == day,
+            Feedback.publish_at <= clock.utcnow_naive(),
+            Feedback.hidden.is_(False),
+        )
+    ).all()
+    return DutyDetailOut(
+        duty=duty_out(duty, names, me),
+        items=items,
+        can_check=can_check(duty, me, today),
+        can_give_feedback=can_give_feedback(duty, me, today),
+        feedback=[feedback_out(db, f, names) for f in fbs],
+    )
+
+
+@router.put("/duties/{rule_id}/{day}/items/{item_id}", response_model=DutyDetailOut)
+def check_item(
+    rule_id: int,
+    day: date,
+    item_id: int,
+    data: CheckIn,
+    me: Membership = Depends(current_membership),
+    db: Session = Depends(get_db),
+):
+    today = apartment_today(me.apartment)
+    duty = load_duty(db, me, rule_id, day)
+    if not can_check(duty, me, today):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Só quem está na vez pode marcar os itens, no dia da limpeza.")
+    item = db.get(ChecklistItem, item_id)
+    if item is None or item.template_id != duty.rule.template_id or not item.active:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Item não encontrado.")
+    existing = db.scalar(
+        select(DutyCheck).where(DutyCheck.rule_id == rule_id, DutyCheck.date == day, DutyCheck.item_id == item_id)
+    )
+    if data.checked and existing is None:
+        db.add(DutyCheck(rule_id=rule_id, date=day, item_id=item_id, membership_id=me.id))
+    elif not data.checked and existing is not None:
+        db.delete(existing)
+    db.commit()
+    return duty_detail(rule_id, day, me, db)
+
+
+@router.put("/duties/{rule_id}/{day}/override", response_model=DutyOut)
+def set_override(
+    rule_id: int,
+    day: date,
+    data: OverrideIn,
+    me: Membership = Depends(admin_membership),
+    db: Session = Depends(get_db),
+):
+    """Ajuste manual do admin: passar o dia para outra pessoa ou cancelar (ex.: feriado)."""
+    duty = load_duty(db, me, rule_id, day)
+    if data.membership_id is not None:
+        active_member(db, me.apartment_id, data.membership_id)
+    ov = db.scalar(select(DutyOverride).where(DutyOverride.rule_id == rule_id, DutyOverride.date == day))
+    if ov is None:
+        ov = DutyOverride(rule_id=rule_id, date=day)
+        db.add(ov)
+    ov.membership_id = data.membership_id
+    ov.cancelled = data.cancelled
+    ov.note = data.note
+    ov.swap_id = None
+    db.commit()
+    duty = get_duty(db, duty.rule, day)
+    return duty_out(duty, member_names(db, me.apartment_id), me)
+
+
+@router.delete("/duties/{rule_id}/{day}/override", response_model=DutyOut)
+def clear_override(
+    rule_id: int, day: date, me: Membership = Depends(admin_membership), db: Session = Depends(get_db)
+):
+    duty = load_duty(db, me, rule_id, day)
+    ov = db.scalar(select(DutyOverride).where(DutyOverride.rule_id == rule_id, DutyOverride.date == day))
+    if ov is not None:
+        db.delete(ov)
+        db.commit()
+    duty = get_duty(db, duty.rule, day)
+    return duty_out(duty, member_names(db, me.apartment_id), me)

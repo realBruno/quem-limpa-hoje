@@ -1,0 +1,319 @@
+from datetime import datetime, timezone
+
+from sqlalchemy import inspect
+
+from app import clock
+from app.db import engine
+
+
+def names(duties):
+    return [(d["rule_name"], d["date"], d["assignee"]["name"] if d["assignee"] else None) for d in duties]
+
+
+def rule_id(client, base, name):
+    return next(r["id"] for r in client.get(f"{base}/rules").json() if r["name"] == name)
+
+
+# ---------- Escala ----------
+
+
+def test_republica_schedule(republica):
+    base, p = republica["base"], republica["people"]
+    s = p["Bob"].get(f"{base}/schedule", params={"start": "2026-09-28", "end": "2026-10-25"}).json()
+    got = names(s)
+    weekend = [(d, who) for r, d, who in got if r == "Fim de semana"]
+    bath = [(d, who) for r, d, who in got if r == "Banheiro"]
+    weekly = [(d, who) for r, d, who in got if r == "Limpeza da semana"]
+
+    # Regras começam hoje (quarta 30/09)
+    assert weekend == [
+        ("2026-10-03", "Aline"),
+        ("2026-10-10", "Lucas"),
+        ("2026-10-17", "Bob"),
+        ("2026-10-24", "Carla"),
+    ]
+    # Banheiro de quarta = quem pega o fim de semana seguinte
+    assert bath[:3] == [("2026-09-30", "Lucas"), ("2026-10-07", "Bob"), ("2026-10-14", "Carla")]
+    assert weekly[:4] == [
+        ("2026-10-01", "Bob"),
+        ("2026-10-02", "Carla"),
+        ("2026-10-05", "Aline"),
+        ("2026-10-06", "Lucas"),
+    ]
+    fds = next(d for d in s if d["rule_name"] == "Fim de semana")
+    assert fds["end_date"] == "2026-10-04"  # sábado + domingo
+
+
+def test_today_view(republica):
+    base, p = republica["base"], republica["people"]
+    t = p["Lucas"].get(f"{base}/today").json()
+    assert t["today"] == "2026-09-30"
+    assert names(t["duties"]) == [("Banheiro", "2026-09-30", "Lucas")]
+    assert t["duties"][0]["is_mine"] is True
+    assert t["my_next"]["rule_name"] == "Banheiro"
+    assert len(t["week"]) >= 5
+
+
+def test_cannot_pick_a_day_already_taken(republica):
+    base, p = republica["base"], republica["people"]
+    rid = rule_id(p["Bob"], base, "Limpeza da semana")
+    r = p["Bob"].put(f"{base}/rules/{rid}/my-day", json={"weekday": 0})
+    assert r.status_code == 400
+
+
+def test_changing_rules_does_not_rewrite_the_past(republica):
+    base, p = republica["base"], republica["people"]
+    rid = rule_id(p["Aline"], base, "Limpeza da semana")
+
+    clock.set_now(datetime(2026, 10, 13, 13, 0, tzinfo=timezone.utc))  # terça seguinte
+    r = p["Bob"].put(f"{base}/rules/{rid}/my-day", json={"weekday": 2})
+    assert r.status_code == 200
+    assert r.json()["id"] != rid  # nova versão da regra
+
+    s = p["Bob"].get(f"{base}/schedule", params={"start": "2026-10-01", "end": "2026-10-16"}).json()
+    bob = [d["date"] for d in s if d["rule_name"] == "Limpeza da semana" and d["assignee"]["name"] == "Bob"]
+    assert bob == ["2026-10-01", "2026-10-08", "2026-10-14"]  # quintas passadas + quarta nova
+
+
+# ---------- Isolamento entre apartamentos e permissões ----------
+
+
+def test_outsider_cannot_see_apartment(republica, make_user):
+    intruso = make_user("Intruso")
+    base = republica["base"]
+    for path in ("", "/schedule", "/today", "/rules", "/checklists", "/swaps", "/feedback"):
+        assert intruso.get(base + path).status_code == 404, path
+
+
+def test_only_admin_sees_invite_code_and_edits(republica):
+    base, p = republica["base"], republica["people"]
+    assert p["Aline"].get(base).json()["invite_code"]
+    assert p["Bob"].get(base).json()["invite_code"] is None
+    rid = rule_id(p["Bob"], base, "Banheiro")
+    assert p["Bob"].patch(f"{base}/rules/{rid}", json={"name": "x"}).status_code == 403
+    assert p["Bob"].post(f"{base}/invite-code").status_code == 403
+
+
+def test_regenerated_code_invalidates_old(republica, make_user):
+    base, p = republica["base"], republica["people"]
+    old = republica["apt"]["invite_code"]
+    new = p["Aline"].post(f"{base}/invite-code").json()["invite_code"]
+    assert new != old
+    novo = make_user("Novo")
+    assert novo.post("/api/apartments/join", json={"code": old}).status_code == 404
+    assert novo.post("/api/apartments/join", json={"code": new}).status_code == 200
+
+
+def test_join_is_rate_limited(make_user):
+    c = make_user("Curioso")
+    codes = [c.post("/api/apartments/join", json={"code": f"AAAA-AAA{i}"}).status_code for i in range(12)]
+    assert codes[:10] == [404] * 10
+    assert codes[10:] == [429, 429]
+
+
+def test_login_does_not_reveal_which_emails_exist(make_user):
+    c = make_user("Maria")
+    r1 = c.post("/api/auth/login", json={"email": "naoexiste@ufba.br", "password": "x"})
+    r2 = c.post("/api/auth/login", json={"email": c.me["email"], "password": "errada"})
+    assert r1.status_code == r2.status_code == 401
+    assert r1.json() == r2.json()
+
+
+# ---------- Checklist ----------
+
+
+def test_only_assignee_checks_items(republica):
+    base, p = republica["base"], republica["people"]
+    rid = rule_id(p["Lucas"], base, "Banheiro")
+    detail = p["Lucas"].get(f"{base}/duties/{rid}/2026-09-30").json()
+    assert detail["can_check"] is True
+    item = detail["items"][0]["id"]
+
+    r = p["Lucas"].put(f"{base}/duties/{rid}/2026-09-30/items/{item}", json={"checked": True})
+    assert r.status_code == 200
+    assert r.json()["duty"]["checked"] == 1
+    assert r.json()["items"][0]["checked_by"] == "Lucas"
+
+    assert p["Bob"].put(f"{base}/duties/{rid}/2026-09-30/items/{item}", json={"checked": True}).status_code == 403
+    # Não dá para marcar um dia futuro
+    assert p["Bob"].put(f"{base}/duties/{rid}/2026-10-07/items/{item}", json={"checked": True}).status_code == 403
+
+
+# ---------- Trocas ----------
+
+
+def test_open_cover_request(republica):
+    base, p = republica["base"], republica["people"]
+    rid = rule_id(p["Aline"], base, "Fim de semana")
+    r = p["Aline"].post(
+        f"{base}/swaps",
+        json={"kind": "cover", "rule_id": rid, "date": "2026-10-03", "reason": "Vou viajar"},
+    )
+    assert r.status_code == 201, r.text
+    sid = r.json()["id"]
+    assert p["Carla"].get(f"{base}/today").json()["pending_swaps_for_me"] == 1
+
+    r = p["Carla"].post(f"{base}/swaps/{sid}/accept")
+    assert r.status_code == 200, r.text
+    s = p["Aline"].get(f"{base}/schedule", params={"start": "2026-10-03", "end": "2026-10-03"}).json()
+    fds = next(d for d in s if d["rule_name"] == "Fim de semana")
+    assert fds["assignee"]["name"] == "Carla"
+    assert fds["original_assignee"]["name"] == "Aline"
+    assert fds["reassigned"] is True
+
+    members = {m["name"]: m for m in p["Aline"].get(base).json()["members"]}
+    assert members["Carla"]["covered_for_others"] == 1
+    assert members["Aline"]["was_covered"] == 1
+
+    # Aceitar de novo não funciona
+    assert p["Bob"].post(f"{base}/swaps/{sid}/accept").status_code == 400
+
+
+def test_direct_swap_exchanges_both_days(republica):
+    base, p = republica["base"], republica["people"]
+    weekly = rule_id(p["Bob"], base, "Limpeza da semana")
+    r = p["Bob"].post(
+        f"{base}/swaps",
+        json={
+            "kind": "swap",
+            "rule_id": weekly,
+            "date": "2026-10-01",
+            "target_id": p["Carla"].get(base).json()["me"]["id"],
+            "counter_rule_id": weekly,
+            "counter_date": "2026-10-02",
+            "reason": "Prova na quinta",
+        },
+    )
+    assert r.status_code == 201, r.text
+    sid = r.json()["id"]
+    # Só a Carla pode aceitar, e a justificativa não aparece para quem não está envolvido
+    assert p["Lucas"].post(f"{base}/swaps/{sid}/accept").status_code == 403
+    lucas_view = next(s for s in p["Lucas"].get(f"{base}/swaps").json() if s["id"] == sid)
+    assert lucas_view["reason"] is None
+
+    assert p["Carla"].post(f"{base}/swaps/{sid}/accept").status_code == 200
+    s = p["Bob"].get(f"{base}/schedule", params={"start": "2026-10-01", "end": "2026-10-02"}).json()
+    assert names(s) == [
+        ("Limpeza da semana", "2026-10-01", "Carla"),
+        ("Limpeza da semana", "2026-10-02", "Bob"),
+    ]
+
+
+def test_cannot_request_swap_for_someone_elses_day(republica):
+    base, p = republica["base"], republica["people"]
+    rid = rule_id(p["Bob"], base, "Fim de semana")
+    r = p["Bob"].post(f"{base}/swaps", json={"kind": "cover", "rule_id": rid, "date": "2026-10-03"})
+    assert r.status_code == 400
+
+
+def test_stale_swap_is_rejected(republica):
+    """Se a escala muda depois do pedido, aceitar não pode passar o dia errado adiante."""
+    base, p = republica["base"], republica["people"]
+    rid = rule_id(p["Aline"], base, "Fim de semana")
+    sid = p["Aline"].post(f"{base}/swaps", json={"kind": "cover", "rule_id": rid, "date": "2026-10-03"}).json()["id"]
+    lucas = p["Lucas"].get(base).json()["me"]["id"]
+    # Admin passa o dia para o Lucas manualmente
+    assert p["Aline"].put(f"{base}/duties/{rid}/2026-10-03/override", json={"membership_id": lucas}).status_code == 200
+    r = p["Bob"].post(f"{base}/swaps/{sid}/accept")
+    assert r.status_code == 400
+
+
+# ---------- Apontamentos anônimos ----------
+
+
+def test_feedback_table_has_no_author_or_creation_time():
+    cols = {c["name"] for c in inspect(engine).get_columns("feedback")}
+    assert not cols & {"author_id", "membership_id", "user_id", "created_at"}
+
+
+def test_anonymous_feedback_is_published_in_batch(republica):
+    base, p = republica["base"], republica["people"]
+    rid = rule_id(p["Bob"], base, "Banheiro")
+    detail = p["Bob"].get(f"{base}/duties/{rid}/2026-09-30").json()
+    assert detail["can_give_feedback"] is True
+    item = detail["items"][4]["id"]  # espelho
+
+    r = p["Bob"].post(
+        f"{base}/feedback",
+        json={"rule_id": rid, "date": "2026-09-30", "item_id": item, "text": "O espelho ficou manchado"},
+    )
+    assert r.status_code == 201, r.text
+    # Publicação às 20h de Salvador = 23h UTC
+    assert r.json()["publish_at"].startswith("2026-09-30T23:00")
+
+    # Antes do horário ninguém vê, nem quem escreveu
+    assert p["Bob"].get(f"{base}/feedback").json() == []
+    assert p["Lucas"].get(f"{base}/feedback").json() == []
+
+    clock.set_now(datetime(2026, 9, 30, 23, 30, tzinfo=timezone.utc))
+    seen_by_bob = p["Bob"].get(f"{base}/feedback").json()
+    seen_by_lucas = p["Lucas"].get(f"{base}/feedback").json()
+    assert seen_by_bob == seen_by_lucas  # resposta idêntica: nada indica o autor
+    fb = seen_by_lucas[0]
+    assert fb["about"]["name"] == "Lucas"
+    assert fb["item_text"] == "Limpar o espelho"
+    assert "author" not in str(fb).lower()
+
+    # Lucas vê o aviso e pode responder; outros não
+    assert p["Lucas"].get(f"{base}/today").json()["new_feedback"] == 1
+    assert p["Bob"].post(f"{base}/feedback/{fb['id']}/reply", json={"text": "x"}).status_code == 403
+    r = p["Lucas"].post(f"{base}/feedback/{fb['id']}/reply", json={"text": "Limpei de novo hoje cedo"})
+    assert r.status_code == 200
+    assert r.json()["reply"] == "Limpei de novo hoje cedo"
+
+
+def test_cannot_give_feedback_on_own_or_future_duty(republica):
+    base, p = republica["base"], republica["people"]
+    rid = rule_id(p["Lucas"], base, "Banheiro")
+    own = p["Lucas"].post(f"{base}/feedback", json={"rule_id": rid, "date": "2026-09-30", "text": "teste"})
+    future = p["Bob"].post(f"{base}/feedback", json={"rule_id": rid, "date": "2026-10-07", "text": "teste"})
+    assert own.status_code == future.status_code == 400
+
+
+def test_admin_can_hide_feedback(republica):
+    base, p = republica["base"], republica["people"]
+    rid = rule_id(p["Bob"], base, "Banheiro")
+    p["Bob"].post(f"{base}/feedback", json={"rule_id": rid, "date": "2026-09-30", "text": "texto ofensivo"})
+    clock.set_now(datetime(2026, 10, 1, 0, 0, tzinfo=timezone.utc))
+    fid = p["Aline"].get(f"{base}/feedback").json()[0]["id"]
+    assert p["Bob"].post(f"{base}/feedback/{fid}/hide", json={"hidden": True}).status_code == 403
+    assert p["Aline"].post(f"{base}/feedback/{fid}/hide", json={"hidden": True}).status_code == 200
+    assert p["Bob"].get(f"{base}/feedback").json() == []
+    assert p["Aline"].get(f"{base}/feedback").json()[0]["hidden"] is True
+
+
+# ---------- Membros ----------
+
+
+def test_leaving_removes_from_future_rotation(republica):
+    base, p = republica["base"], republica["people"]
+    assert p["Bob"].post(f"{base}/leave").status_code == 204
+    s = p["Aline"].get(f"{base}/schedule", params={"start": "2026-09-30", "end": "2026-11-30"}).json()
+    assert all(d["assignee"] is None or d["assignee"]["name"] != "Bob" for d in s)
+    assert p["Bob"].get(base).status_code == 404
+
+
+def test_last_admin_cannot_leave_without_successor(republica):
+    base, p = republica["base"], republica["people"]
+    assert p["Aline"].post(f"{base}/leave").status_code == 400
+
+
+def test_set_current_person_keeps_linked_rules_in_sync(republica):
+    base, p = republica["base"], republica["people"]
+    fds = rule_id(p["Aline"], base, "Fim de semana")
+    bath = rule_id(p["Aline"], base, "Banheiro")
+    carla = p["Carla"].get(base).json()["me"]["id"]
+
+    clock.set_now(datetime(2026, 10, 1, 13, 0, tzinfo=timezone.utc))  # quinta
+    r = p["Aline"].post(f"{base}/rules/{fds}/current-person", json={"membership_id": carla, "linked_rule_ids": [bath]})
+    assert r.status_code == 200, r.text
+    assert r.json()["next_person"] == "Carla"
+
+    s = p["Aline"].get(f"{base}/schedule", params={"start": "2026-10-01", "end": "2026-10-31"}).json()
+    weekend = [d["assignee"]["name"] for d in s if d["rule_name"] == "Fim de semana"]
+    bath_p = [d["assignee"]["name"] for d in s if d["rule_name"] == "Banheiro"]
+    assert weekend[:3] == ["Carla", "Aline", "Lucas"]
+    assert bath_p[0] == weekend[2]  # banheiro de 07/10 = fim de semana de 17/10
+    # O passado (banheiro de 30/09, Lucas) continua igual
+    past = p["Aline"].get(f"{base}/schedule", params={"start": "2026-09-30", "end": "2026-09-30"}).json()
+    assert names(past) == [("Banheiro", "2026-09-30", "Lucas")]

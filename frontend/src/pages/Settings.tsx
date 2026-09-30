@@ -1,0 +1,562 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { ArrowDown, ArrowUp, Copy, Plus, RefreshCw, Trash2, X } from 'lucide-react'
+import { useState, type FormEvent } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { api, type Apartment, type Member, type Rule, type RuleMode, type Template } from '../api'
+import { WEEKDAYS, WEEKDAYS_SHORT, shortDay } from '../dates'
+import { useApartment, useAptId, useRules } from '../hooks'
+import { Avatar, ErrorBox, Loading, useToast } from '../ui'
+
+function useInvalidate() {
+  const id = useAptId()
+  const qc = useQueryClient()
+  return () => qc.invalidateQueries({ queryKey: ['apt', id] })
+}
+
+function useAction<T = unknown>(fn: (body?: unknown) => Promise<T>, okText?: string) {
+  const toast = useToast()
+  const invalidate = useInvalidate()
+  return useMutation({
+    mutationFn: fn,
+    onSuccess: () => { if (okText) toast(okText); invalidate() },
+    onError: (e) => toast(e.message, 'error'),
+  })
+}
+
+function move<T>(list: T[], i: number, dir: -1 | 1): T[] {
+  const j = i + dir
+  if (j < 0 || j >= list.length) return list
+  const copy = [...list]
+  ;[copy[i], copy[j]] = [copy[j], copy[i]]
+  return copy
+}
+
+// ---------- Convite ----------
+
+function Invite({ apt }: { apt: Apartment }) {
+  const toast = useToast()
+  const regen = useAction(() => api.post(`/apartments/${apt.id}/invite-code`), 'Código novo gerado. O antigo parou de funcionar.')
+  if (!apt.invite_code) return null
+  return (
+    <section className="panel stack">
+      <h2>Convidar moradores</h2>
+      <p className="muted small">Quem tiver este código entra no apartamento. Se alguém sair ou o código vazar, gere um novo.</p>
+      <div className="row-between wrap">
+        <span className="code">{apt.invite_code}</span>
+        <div className="row">
+          <button className="icon-btn" aria-label="Copiar código" onClick={() => { navigator.clipboard?.writeText(apt.invite_code!); toast('Código copiado') }}>
+            <Copy size={18} />
+          </button>
+          <button className="icon-btn" aria-label="Gerar novo código" onClick={() => regen.mutate(undefined)} disabled={regen.isPending}>
+            <RefreshCw size={18} />
+          </button>
+        </div>
+      </div>
+    </section>
+  )
+}
+
+// ---------- Seu dia ----------
+
+function MyDays({ apt, rules }: { apt: Apartment; rules: Rule[] }) {
+  const pick = useAction((body) => {
+    const { rule, weekday } = body as { rule: number; weekday: number | null }
+    return api.put(`/apartments/${apt.id}/rules/${rule}/my-day`, { weekday })
+  }, 'Dia atualizado')
+  const fixed = rules.filter((r) => r.mode === 'fixed' && (r.self_pick || apt.me.role === 'admin'))
+  if (!fixed.length) return null
+  return (
+    <section className="stack">
+      <h2>Seu dia de limpeza</h2>
+      {fixed.map((r) => {
+        const mine = r.slots.find((s) => s.membership_id === apt.me.id)?.weekday ?? null
+        const taken = new Map(r.slots.filter((s) => s.weekday !== null && s.membership_id !== apt.me.id).map((s) => [s.weekday!, s.name]))
+        return (
+          <div key={r.id} className="panel stack">
+            <p style={{ fontWeight: 600 }}>{r.name}</p>
+            <div className="chips" role="group" aria-label={`Seu dia em ${r.name}`}>
+              {WEEKDAYS_SHORT.map((label, wd) => (
+                <button
+                  key={wd}
+                  type="button"
+                  className="chip"
+                  aria-pressed={mine === wd}
+                  disabled={taken.has(wd) || pick.isPending}
+                  title={taken.has(wd) ? `Dia de ${taken.get(wd)}` : WEEKDAYS[wd]}
+                  onClick={() => pick.mutate({ rule: r.id, weekday: mine === wd ? null : wd })}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <p className="hint">
+              {mine === null ? 'Você ainda não escolheu um dia.' : `Você limpa toda ${WEEKDAYS[mine]}.`} Dias riscados já são de alguém.
+            </p>
+          </div>
+        )
+      })}
+    </section>
+  )
+}
+
+// ---------- Moradores ----------
+
+function Members({ apt }: { apt: Apartment }) {
+  const isAdmin = apt.me.role === 'admin'
+  const setRole = useAction((b) => {
+    const { m, role } = b as { m: number; role: string }
+    return api.put(`/apartments/${apt.id}/members/${m}/role`, { role })
+  }, 'Permissão atualizada')
+  const remove = useAction((m) => api.del(`/apartments/${apt.id}/members/${m}`), 'Morador removido da escala')
+  return (
+    <section className="stack">
+      <h2>Moradores</h2>
+      <div className="list">
+        {apt.members.map((m: Member) => (
+          <div key={m.id} className="list-row">
+            <Avatar name={m.name} id={m.id} />
+            <div className="grow">
+              <p style={{ fontWeight: 600 }}>{m.id === apt.me.id ? `${m.name} (você)` : m.name}</p>
+              <p className="muted small">
+                {m.role === 'admin' ? 'Admin. ' : ''}
+                {m.covered_for_others || m.was_covered
+                  ? `Cobriu ${m.covered_for_others}, foi coberto ${m.was_covered}`
+                  : 'Nenhuma cobertura ainda'}
+              </p>
+            </div>
+            {isAdmin && m.id !== apt.me.id && (
+              <div className="row" style={{ gap: 4 }}>
+                <button className="btn ghost sm" onClick={() => setRole.mutate({ m: m.id, role: m.role === 'admin' ? 'member' : 'admin' })}>
+                  {m.role === 'admin' ? 'Tirar admin' : 'Tornar admin'}
+                </button>
+                <button
+                  className="icon-btn"
+                  aria-label={`Remover ${m.name}`}
+                  onClick={() => confirm(`Remover ${m.name} do apartamento? Ele sai da escala a partir de hoje.`) && remove.mutate(m.id)}
+                >
+                  <Trash2 size={16} />
+                </button>
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+    </section>
+  )
+}
+
+// ---------- Regras ----------
+
+function ruleSummary(r: Rule): string {
+  if (r.mode === 'fixed') {
+    const set = r.slots.filter((s) => s.weekday !== null).sort((a, b) => a.weekday! - b.weekday!)
+    const missing = r.slots.filter((s) => s.weekday === null).map((s) => s.name)
+    const txt = set.length ? `Cada um no seu dia: ${set.map((s) => `${s.name} (${WEEKDAYS_SHORT[s.weekday!]})`).join(', ')}.` : 'Cada um escolhe o seu dia.'
+    return missing.length ? `${txt} Sem dia ainda: ${missing.join(', ')}.` : txt
+  }
+  const days = r.days_of_week.map((d) => WEEKDAYS[d]).join(', ')
+  const span = r.duration_days > 1 ? ` (${r.duration_days} dias)` : ''
+  const every = r.rotation_unit === 'week'
+    ? r.period === 1 ? 'passa para a próxima pessoa toda semana' : `passa para a próxima pessoa a cada ${r.period} semanas`
+    : r.period === 1 ? 'passa para a próxima pessoa a cada vez' : `passa a cada ${r.period} vezes`
+  const shift = r.offset ? ` Adiantado ${r.offset} ${r.offset === 1 ? 'posição' : 'posições'} em relação à ordem.` : ''
+  return `Rodízio: ${days}${span}, ${every}. Ordem: ${r.slots.map((s) => s.name).join(', ') || 'ninguém ainda'}.${shift}`
+}
+
+type Draft = {
+  name: string
+  template_id: number
+  mode: RuleMode
+  days_of_week: number[]
+  duration_days: number
+  rotation_unit: 'week' | 'occurrence'
+  period: number
+  self_pick: boolean
+  auto_include_new: boolean
+  slots: { membership_id: number; weekday: number | null }[]
+}
+
+function draftFrom(r: Rule | null, templates: Template[], mode: RuleMode): Draft {
+  if (r) {
+    return {
+      name: r.name, template_id: r.template_id, mode: r.mode, days_of_week: r.days_of_week,
+      duration_days: r.duration_days, rotation_unit: r.rotation_unit, period: r.period,
+      self_pick: r.self_pick, auto_include_new: r.auto_include_new,
+      slots: r.slots.map((s) => ({ membership_id: s.membership_id, weekday: s.weekday })),
+    }
+  }
+  return {
+    name: '', template_id: templates[0]?.id ?? 0, mode, days_of_week: [], duration_days: 1,
+    rotation_unit: 'week', period: 1, self_pick: true, auto_include_new: true, slots: [],
+  }
+}
+
+function RuleEditor({ apt, rule, templates, rules, onClose }: { apt: Apartment; rule: Rule | null; templates: Template[]; rules: Rule[]; onClose: () => void }) {
+  const toast = useToast()
+  const invalidate = useInvalidate()
+  const [mode, setMode] = useState<RuleMode>(rule?.mode ?? 'rotation')
+  const [d, setD] = useState<Draft>(() => draftFrom(rule, templates, mode))
+  const [error, setError] = useState('')
+  const names = new Map(apt.members.map((m) => [m.id, m.name]))
+  const outside = apt.members.filter((m) => !d.slots.some((s) => s.membership_id === m.id))
+
+  const save = useMutation({
+    mutationFn: () => {
+      const body: Record<string, unknown> = { ...d, mode }
+      if (!rule) return api.post(`/apartments/${apt.id}/rules`, body)
+      const orig = draftFrom(rule, templates, rule.mode) as Record<string, unknown>
+      const diff = Object.fromEntries(
+        Object.entries(body).filter(([k, v]) => k !== 'mode' && JSON.stringify(v) !== JSON.stringify(orig[k])),
+      )
+      return api.patch(`/apartments/${apt.id}/rules/${rule.id}`, diff)
+    },
+    onSuccess: () => { toast(rule ? 'Regra salva. Vale a partir de hoje.' : 'Regra criada'); invalidate(); onClose() },
+    onError: (e) => setError(e.message),
+  })
+  const end = useMutation({
+    mutationFn: () => api.del(`/apartments/${apt.id}/rules/${rule!.id}`),
+    onSuccess: () => { toast('Regra encerrada'); invalidate(); onClose() },
+  })
+
+  const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setD((p) => ({ ...p, [k]: v }))
+
+  function submit(e: FormEvent) {
+    e.preventDefault()
+    setError('')
+    save.mutate()
+  }
+
+  return (
+    <form className="panel stack" onSubmit={submit}>
+      <div className="row-between">
+        <h3>{rule ? `Editar ${rule.name}` : 'Nova regra'}</h3>
+        <button type="button" className="icon-btn" aria-label="Fechar" onClick={onClose}><X size={16} /></button>
+      </div>
+      {!rule && (
+        <div className="segmented" role="group" aria-label="Tipo de regra">
+          <button type="button" aria-pressed={mode === 'rotation'} onClick={() => setMode('rotation')}>Rodízio</button>
+          <button type="button" aria-pressed={mode === 'fixed'} onClick={() => setMode('fixed')}>Dia fixo por pessoa</button>
+        </div>
+      )}
+      <label className="field">
+        Nome
+        <input className="input" required maxLength={80} value={d.name} onChange={(e) => set('name', e.target.value)} placeholder={mode === 'rotation' ? 'Lixo' : 'Limpeza da semana'} />
+      </label>
+      <label className="field">
+        Checklist
+        <select className="input" value={d.template_id} onChange={(e) => set('template_id', Number(e.target.value))}>
+          {templates.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+        </select>
+      </label>
+
+      {mode === 'rotation' ? (
+        <>
+          <div className="stack" style={{ gap: 8 }}>
+            <span style={{ fontWeight: 600, fontSize: '0.92rem' }}>Em quais dias</span>
+            <div className="chips">
+              {WEEKDAYS_SHORT.map((label, wd) => (
+                <button key={wd} type="button" className="chip" aria-pressed={d.days_of_week.includes(wd)}
+                  onClick={() => set('days_of_week', d.days_of_week.includes(wd) ? d.days_of_week.filter((x) => x !== wd) : [...d.days_of_week, wd].sort())}>
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="row wrap" style={{ alignItems: 'flex-end' }}>
+            <label className="field grow">
+              Dura
+              <select className="input" value={d.duration_days} onChange={(e) => set('duration_days', Number(e.target.value))}>
+                {[1, 2, 3, 7].map((n) => <option key={n} value={n}>{n === 1 ? '1 dia' : `${n} dias`}</option>)}
+              </select>
+            </label>
+            <label className="field grow">
+              Passa para a próxima pessoa
+              <select className="input" value={`${d.rotation_unit}:${d.period}`} onChange={(e) => {
+                const [u, p] = e.target.value.split(':')
+                setD((prev) => ({ ...prev, rotation_unit: u as Draft['rotation_unit'], period: Number(p) }))
+              }}>
+                <option value="week:1">toda semana</option>
+                <option value="week:2">a cada 2 semanas</option>
+                <option value="occurrence:1">a cada vez</option>
+              </select>
+            </label>
+          </div>
+          <div className="stack" style={{ gap: 8 }}>
+            <span style={{ fontWeight: 600, fontSize: '0.92rem' }}>Ordem do rodízio</span>
+            <div className="list">
+              {d.slots.map((s, i) => (
+                <div key={s.membership_id} className="list-row" style={{ padding: '8px 12px' }}>
+                  <Avatar name={names.get(s.membership_id)} id={s.membership_id} size="sm" />
+                  <span className="grow">{names.get(s.membership_id) ?? 'Ex-morador'}</span>
+                  <button type="button" className="icon-btn" aria-label="Subir" onClick={() => set('slots', move(d.slots, i, -1))}><ArrowUp size={16} /></button>
+                  <button type="button" className="icon-btn" aria-label="Descer" onClick={() => set('slots', move(d.slots, i, 1))}><ArrowDown size={16} /></button>
+                  <button type="button" className="icon-btn" aria-label="Tirar do rodízio" onClick={() => set('slots', d.slots.filter((x) => x !== s))}><X size={16} /></button>
+                </div>
+              ))}
+              {d.slots.length === 0 && <p className="empty">Ninguém no rodízio ainda.</p>}
+            </div>
+          </div>
+        </>
+      ) : (
+        <div className="stack" style={{ gap: 8 }}>
+          <span style={{ fontWeight: 600, fontSize: '0.92rem' }}>Dia de cada um</span>
+          <div className="list">
+            {d.slots.map((s) => (
+              <div key={s.membership_id} className="list-row" style={{ padding: '8px 12px' }}>
+                <Avatar name={names.get(s.membership_id)} id={s.membership_id} size="sm" />
+                <span className="grow">{names.get(s.membership_id) ?? 'Ex-morador'}</span>
+                <select className="input" style={{ width: 130 }} value={s.weekday ?? ''} onChange={(e) => set('slots', d.slots.map((x) => x === s ? { ...x, weekday: e.target.value === '' ? null : Number(e.target.value) } : x))}>
+                  <option value="">Sem dia</option>
+                  {WEEKDAYS.map((w, wd) => <option key={wd} value={wd} disabled={d.slots.some((o) => o !== s && o.weekday === wd)}>{w}</option>)}
+                </select>
+                <button type="button" className="icon-btn" aria-label="Tirar da regra" onClick={() => set('slots', d.slots.filter((x) => x !== s))}><X size={16} /></button>
+              </div>
+            ))}
+          </div>
+          <label className="row small"><input type="checkbox" checked={d.self_pick} onChange={(e) => set('self_pick', e.target.checked)} /> Cada morador pode escolher o próprio dia</label>
+        </div>
+      )}
+
+      {outside.length > 0 && (
+        <div className="chips">
+          {outside.map((m) => (
+            <button key={m.id} type="button" className="chip" onClick={() => set('slots', [...d.slots, { membership_id: m.id, weekday: null }])}>
+              <Plus size={14} aria-hidden style={{ verticalAlign: -2 }} /> {m.name}
+            </button>
+          ))}
+        </div>
+      )}
+      <label className="row small"><input type="checkbox" checked={d.auto_include_new} onChange={(e) => set('auto_include_new', e.target.checked)} /> Incluir automaticamente quem entrar no apartamento</label>
+
+      {rule && <p className="hint">Mudanças valem a partir de hoje. O histórico fica como estava.</p>}
+      {error && <p className="error-text" role="alert">{error}</p>}
+      <div className="row wrap">
+        <button className="btn primary" disabled={save.isPending || !templates.length}>{rule ? 'Salvar' : 'Criar regra'}</button>
+        {rule && (
+          <button type="button" className="btn ghost danger" onClick={() => confirm(`Encerrar a regra ${rule.name}? Ela some da escala a partir de hoje.`) && end.mutate()}>
+            Encerrar regra
+          </button>
+        )}
+      </div>
+      {rule && rule.mode === 'rotation' && rule.slots.length > 1 && <WhoIsNext apt={apt} rule={rule} rules={rules} />}
+    </form>
+  )
+}
+
+function WhoIsNext({ apt, rule, rules }: { apt: Apartment; rule: Rule; rules: Rule[] }) {
+  const toast = useToast()
+  const invalidate = useInvalidate()
+  const linkable = rules.filter((r) => r.id !== rule.id && r.mode === 'rotation')
+  const [who, setWho] = useState('')
+  const [linked, setLinked] = useState<number[]>(linkable.filter((r) => r.slots.length === rule.slots.length).map((r) => r.id))
+  const go = useMutation({
+    mutationFn: () => api.post(`/apartments/${apt.id}/rules/${rule.id}/current-person`, { membership_id: Number(who), linked_rule_ids: linked }),
+    onSuccess: () => { toast('Rodízio ajustado'); invalidate() },
+    onError: (e) => toast(e.message, 'error'),
+  })
+  return (
+    <div className="stack" style={{ borderTop: '1px solid var(--linha)', paddingTop: 14 }}>
+      <p style={{ fontWeight: 600 }}>De quem é a próxima vez?</p>
+      <p className="hint">Agora: {rule.next_person ?? 'ninguém'}{rule.next_date ? `, ${shortDay(rule.next_date)}` : ''}. Use quando alguém entrar ou sair e o rodízio precisar de acerto.</p>
+      <div className="row">
+        <select className="input grow" value={who} onChange={(e) => setWho(e.target.value)}>
+          <option value="" disabled>Escolha</option>
+          {rule.slots.map((s) => <option key={s.membership_id} value={s.membership_id}>{s.name}</option>)}
+        </select>
+        <button type="button" className="btn sm" disabled={!who || go.isPending} onClick={() => go.mutate()}>Ajustar</button>
+      </div>
+      {linkable.length > 0 && (
+        <div className="stack" style={{ gap: 6 }}>
+          <span className="hint">Ajustar junto, mantendo a mesma relação:</span>
+          {linkable.map((r) => (
+            <label key={r.id} className="row small">
+              <input type="checkbox" checked={linked.includes(r.id)} onChange={(e) => setLinked(e.target.checked ? [...linked, r.id] : linked.filter((x) => x !== r.id))} />
+              {r.name}
+            </label>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function Rules({ apt, templates }: { apt: Apartment; templates: Template[] }) {
+  const rules = useRules()
+  const [editing, setEditing] = useState<number | 'new' | null>(null)
+  const isAdmin = apt.me.role === 'admin'
+  if (rules.isPending) return <Loading />
+  if (rules.error) return <ErrorBox error={rules.error} />
+  return (
+    <section className="stack">
+      <div className="section-title">
+        <h2>Como a escala funciona</h2>
+        {isAdmin && editing === null && (
+          <button className="btn ghost sm" onClick={() => setEditing('new')}><Plus size={16} aria-hidden /> Nova regra</button>
+        )}
+      </div>
+      {editing === 'new' && <RuleEditor apt={apt} rule={null} templates={templates} rules={rules.data} onClose={() => setEditing(null)} />}
+      {rules.data.length === 0 && editing === null && <p className="muted">Ainda não há regras. {isAdmin ? 'Crie a primeira para montar a escala.' : 'Quem administra o apartamento monta a escala.'}</p>}
+      {rules.data.map((r) =>
+        editing === r.id ? (
+          <RuleEditor key={r.id} apt={apt} rule={r} templates={templates} rules={rules.data} onClose={() => setEditing(null)} />
+        ) : (
+          <div key={r.id} className="panel stack" style={{ gap: 6 }}>
+            <div className="row-between">
+              <h3>{r.name}</h3>
+              {isAdmin && <button className="btn ghost sm" onClick={() => setEditing(r.id)}>Editar</button>}
+            </div>
+            <p className="small">{ruleSummary(r)}</p>
+            <p className="muted small">Checklist: {r.template_name}. {r.next_date ? `Próxima: ${r.next_person ?? 'ninguém'}, ${shortDay(r.next_date)}.` : ''}</p>
+          </div>
+        ),
+      )}
+    </section>
+  )
+}
+
+// ---------- Checklists ----------
+
+function TemplateEditor({ aptId, t, onClose }: { aptId: number; t: Template | null; onClose: () => void }) {
+  const toast = useToast()
+  const invalidate = useInvalidate()
+  const [name, setName] = useState(t?.name ?? '')
+  const [items, setItems] = useState<{ id?: number; text: string; key: string }[]>(
+    t ? t.items.map((i) => ({ ...i, key: String(i.id) })) : [{ text: '', key: 'n0' }],
+  )
+  const [error, setError] = useState('')
+  const save = useMutation({
+    mutationFn: () => {
+      const body = { name, items: items.filter((i) => i.text.trim()).map(({ id, text }) => ({ id, text })) }
+      return t ? api.put(`/apartments/${aptId}/checklists/${t.id}`, body) : api.post(`/apartments/${aptId}/checklists`, body)
+    },
+    onSuccess: () => { toast('Checklist salvo'); invalidate(); onClose() },
+    onError: (e) => setError(e.message),
+  })
+  const del = useMutation({
+    mutationFn: () => api.del(`/apartments/${aptId}/checklists/${t!.id}`),
+    onSuccess: () => { toast('Checklist apagado'); invalidate(); onClose() },
+    onError: (e) => setError(e.message),
+  })
+  return (
+    <form className="panel stack" onSubmit={(e) => { e.preventDefault(); save.mutate() }}>
+      <label className="field">
+        Nome do checklist
+        <input className="input" required maxLength={80} value={name} onChange={(e) => setName(e.target.value)} placeholder="Faxina de fim de semana" />
+      </label>
+      <div className="stack" style={{ gap: 6 }}>
+        {items.map((it, i) => (
+          <div key={it.key} className="row" style={{ gap: 6 }}>
+            <input className="input grow" maxLength={160} value={it.text} aria-label={`Item ${i + 1}`}
+              onChange={(e) => setItems(items.map((x) => (x === it ? { ...x, text: e.target.value } : x)))} placeholder="Passar pano na cozinha" />
+            <button type="button" className="icon-btn" aria-label="Subir" onClick={() => setItems(move(items, i, -1))}><ArrowUp size={16} /></button>
+            <button type="button" className="icon-btn" aria-label="Remover item" onClick={() => setItems(items.filter((x) => x !== it))}><X size={16} /></button>
+          </div>
+        ))}
+        <button type="button" className="btn ghost sm" style={{ alignSelf: 'flex-start' }} onClick={() => setItems([...items, { text: '', key: `n${Date.now()}` }])}>
+          <Plus size={16} aria-hidden /> Adicionar item
+        </button>
+      </div>
+      {error && <p className="error-text" role="alert">{error}</p>}
+      <div className="row wrap">
+        <button className="btn primary" disabled={save.isPending}>Salvar checklist</button>
+        <button type="button" className="btn ghost" onClick={onClose}>Cancelar</button>
+        {t && <button type="button" className="btn ghost danger" onClick={() => confirm(`Apagar o checklist ${t.name}?`) && del.mutate()}>Apagar</button>}
+      </div>
+    </form>
+  )
+}
+
+function Checklists({ apt, templates }: { apt: Apartment; templates: Template[] }) {
+  const [editing, setEditing] = useState<number | 'new' | null>(null)
+  const isAdmin = apt.me.role === 'admin'
+  return (
+    <section className="stack">
+      <div className="section-title">
+        <h2>Checklists</h2>
+        {isAdmin && editing === null && <button className="btn ghost sm" onClick={() => setEditing('new')}><Plus size={16} aria-hidden /> Novo checklist</button>}
+      </div>
+      {editing === 'new' && <TemplateEditor aptId={apt.id} t={null} onClose={() => setEditing(null)} />}
+      {templates.map((t) =>
+        editing === t.id ? (
+          <TemplateEditor key={t.id} aptId={apt.id} t={t} onClose={() => setEditing(null)} />
+        ) : (
+          <details key={t.id} className="panel">
+            <summary className="row-between">
+              <span>{t.name}</span>
+              <span className="muted small">{t.items.length} itens</span>
+            </summary>
+            <ul style={{ margin: '12px 0 0', paddingLeft: 20 }}>
+              {t.items.map((i) => <li key={i.id}>{i.text}</li>)}
+            </ul>
+            {isAdmin && <button className="btn ghost sm" style={{ marginTop: 8 }} onClick={() => setEditing(t.id)}>Editar</button>}
+          </details>
+        ),
+      )}
+    </section>
+  )
+}
+
+// ---------- Apartamento ----------
+
+function ApartmentSettings({ apt }: { apt: Apartment }) {
+  const save = useAction((b) => api.patch(`/apartments/${apt.id}`, b), 'Apartamento atualizado')
+  if (apt.me.role !== 'admin') return null
+  return (
+    <form
+      className="panel stack"
+      onSubmit={(e) => {
+        e.preventDefault()
+        const f = new FormData(e.currentTarget)
+        save.mutate({ name: f.get('name'), feedback_publish_hour: Number(f.get('hour')) })
+      }}
+    >
+      <h2>Apartamento</h2>
+      <label className="field">
+        Nome
+        <input className="input" name="name" required maxLength={80} defaultValue={apt.name} />
+      </label>
+      <label className="field">
+        Horário de publicar os apontamentos
+        <select className="input" name="hour" defaultValue={apt.feedback_publish_hour}>
+          {Array.from({ length: 24 }, (_, h) => <option key={h} value={h}>{h}h</option>)}
+        </select>
+        <span className="hint">Os apontamentos do dia saem todos juntos nesse horário, para ninguém deduzir quem escreveu pela hora.</span>
+      </label>
+      <button className="btn" disabled={save.isPending}>Salvar</button>
+    </form>
+  )
+}
+
+export default function Settings() {
+  const apt = useApartment()
+  const rules = useRules()
+  const id = useAptId()
+  const navigate = useNavigate()
+  const qc = useQueryClient()
+  const toast = useToast()
+  const templates = useQuery({ queryKey: ['apt', id, 'checklists'], queryFn: () => api.get<Template[]>(`/apartments/${id}/checklists`) })
+  const leave = useMutation({
+    mutationFn: () => api.post(`/apartments/${id}/leave`),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['apartments'] }); navigate('/') },
+    onError: (e) => toast(e.message, 'error'),
+  })
+
+  if (apt.isPending || templates.isPending) return <Loading />
+  if (apt.error) return <ErrorBox error={apt.error} />
+  if (templates.error) return <ErrorBox error={templates.error} />
+
+  return (
+    <div className="stack-lg">
+      <h1>Ajustes</h1>
+      <Invite apt={apt.data} />
+      {rules.data && <MyDays apt={apt.data} rules={rules.data} />}
+      <Members apt={apt.data} />
+      <Rules apt={apt.data} templates={templates.data} />
+      <Checklists apt={apt.data} templates={templates.data} />
+      <ApartmentSettings apt={apt.data} />
+      <button className="btn ghost danger" onClick={() => confirm('Sair deste apartamento? Você sai da escala a partir de hoje.') && leave.mutate()}>
+        Sair do apartamento
+      </button>
+    </div>
+  )
+}

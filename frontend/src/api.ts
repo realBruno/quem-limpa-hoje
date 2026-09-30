@@ -1,0 +1,158 @@
+// Cliente da API e tipos (espelham app/schemas.py)
+
+export type Role = 'admin' | 'member'
+export type RuleMode = 'fixed' | 'rotation'
+export type RotationUnit = 'week' | 'occurrence'
+export type SwapKind = 'swap' | 'cover'
+export type SwapStatus = 'pending' | 'accepted' | 'declined' | 'cancelled'
+
+export interface User { id: number; name: string; email: string }
+export interface Member {
+  id: number
+  user_id: number
+  name: string
+  role: Role
+  covered_for_others: number
+  was_covered: number
+}
+export interface ApartmentSummary { id: number; name: string; role: Role; members: number }
+export interface Apartment {
+  id: number
+  name: string
+  timezone: string
+  feedback_publish_hour: number
+  invite_code: string | null
+  me: Member
+  members: Member[]
+  today: string
+}
+export interface Person { membership_id: number; name: string }
+export interface Duty {
+  rule_id: number
+  rule_name: string
+  template_name: string
+  date: string
+  end_date: string
+  assignee: Person | null
+  original_assignee: Person | null
+  reassigned: boolean
+  cancelled: boolean
+  note: string | null
+  checked: number
+  total: number
+  is_mine: boolean
+}
+export interface TodayView {
+  today: string
+  duties: Duty[]
+  my_next: Duty | null
+  week: Duty[]
+  pending_swaps_for_me: number
+  new_feedback: number
+}
+export interface Feedback {
+  id: string
+  rule_id: number
+  rule_name: string
+  date: string
+  item_text: string | null
+  text: string
+  published_on: string
+  reply: string | null
+  hidden: boolean
+  about: Person | null
+}
+export interface DutyItem { id: number; text: string; checked: boolean; checked_by: string | null }
+export interface DutyDetail {
+  duty: Duty
+  items: DutyItem[]
+  can_check: boolean
+  can_give_feedback: boolean
+  feedback: Feedback[]
+}
+export interface Template { id: number; name: string; items: { id: number; text: string }[] }
+export interface Slot { membership_id: number; name: string; weekday: number | null }
+export interface Rule {
+  id: number
+  name: string
+  template_id: number
+  template_name: string
+  mode: RuleMode
+  days_of_week: number[]
+  duration_days: number
+  rotation_unit: RotationUnit
+  period: number
+  offset: number
+  anchor_date: string
+  valid_from: string
+  self_pick: boolean
+  auto_include_new: boolean
+  slots: Slot[]
+  next_date: string | null
+  next_person: string | null
+}
+export interface Swap {
+  id: number
+  kind: SwapKind
+  status: SwapStatus
+  requester: Person
+  target: Person | null
+  rule_name: string
+  rule_id: number
+  date: string
+  counter_rule_name: string | null
+  counter_rule_id: number | null
+  counter_date: string | null
+  reason: string | null
+  created_at: string
+  resolved_by: Person | null
+  can_accept: boolean
+  can_cancel: boolean
+}
+
+export class ApiError extends Error {
+  status: number
+  constructor(status: number, message: string) {
+    super(message)
+    this.status = status
+  }
+}
+
+function errorMessage(detail: unknown): string {
+  if (typeof detail === 'string') return detail
+  if (Array.isArray(detail) && detail.length) {
+    const first = detail[0] as { msg?: string; loc?: string[] }
+    const field = first.loc?.at(-1)
+    const msg = (first.msg ?? 'Dados inválidos').replace(/^Value error, /, '')
+    if (field === 'password') return 'A senha precisa ter pelo menos 8 caracteres.'
+    if (field === 'email') return 'Confira o e-mail.'
+    return msg
+  }
+  return 'Algo deu errado. Tente de novo.'
+}
+
+async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  let res: Response
+  try {
+    res = await fetch(`/api${path}`, {
+      method,
+      credentials: 'include',
+      headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    })
+  } catch {
+    throw new ApiError(0, 'Sem conexão com o servidor.')
+  }
+  if (res.status === 204) return undefined as T
+  const data = await res.json().catch(() => null)
+  if (!res.ok) throw new ApiError(res.status, errorMessage(data?.detail))
+  return data as T
+}
+
+export const api = {
+  get: <T>(path: string) => request<T>('GET', path),
+  post: <T>(path: string, body?: unknown) => request<T>('POST', path, body ?? {}),
+  put: <T>(path: string, body?: unknown) => request<T>('PUT', path, body ?? {}),
+  patch: <T>(path: string, body?: unknown) => request<T>('PATCH', path, body ?? {}),
+  del: <T>(path: string) => request<T>('DELETE', path),
+}

@@ -1,0 +1,143 @@
+import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react'
+import { Link } from 'react-router-dom'
+import type { Duty } from './api'
+import { WEEKDAYS_SHORT, ddmm, relative, weekday } from './dates'
+
+// ---------- Avatar ----------
+
+const AVATAR_COLORS = ['#7B5CD6', '#C2548A', '#2E8C83', '#C9702A', '#4C6FD6', '#8C5BB0']
+
+function hash(s: string): number {
+  let h = 0
+  for (const ch of s) h = (h * 31 + ch.charCodeAt(0)) | 0
+  return Math.abs(h)
+}
+
+export function initials(name: string): string {
+  const parts = name.trim().split(/\s+/)
+  return ((parts[0]?.[0] ?? '') + (parts.length > 1 ? parts[parts.length - 1][0] : '')).toUpperCase()
+}
+
+export function Avatar({ name, id, size }: { name?: string | null; id?: number; size?: 'sm' }) {
+  if (!name) return <span className={`avatar empty ${size ?? ''}`} aria-hidden="true">?</span>
+  return (
+    <span
+      className={`avatar ${size ?? ''}`}
+      style={{ background: AVATAR_COLORS[(id ?? hash(name)) % AVATAR_COLORS.length] }}
+      aria-hidden="true"
+    >
+      {initials(name)}
+    </span>
+  )
+}
+
+// ---------- Progresso ----------
+
+export function ProgressRing({ done, total, size = 64 }: { done: number; total: number; size?: number }) {
+  const stroke = 7
+  const r = (size - stroke) / 2
+  const c = 2 * Math.PI * r
+  const frac = total ? done / total : 0
+  const complete = total > 0 && done >= total
+  return (
+    <svg className={`ring ${complete ? 'done' : ''}`} width={size} height={size} viewBox={`0 0 ${size} ${size}`} role="img">
+      <title>{`${done} de ${total} itens feitos`}</title>
+      <circle className="ring-track" cx={size / 2} cy={size / 2} r={r} fill="none" strokeWidth={stroke} />
+      <circle
+        className="ring-fill"
+        cx={size / 2}
+        cy={size / 2}
+        r={r}
+        fill="none"
+        strokeWidth={stroke}
+        strokeLinecap="round"
+        strokeDasharray={c}
+        strokeDashoffset={c * (1 - frac)}
+        transform={`rotate(-90 ${size / 2} ${size / 2})`}
+      />
+      <text x="50%" y="50%" dominantBaseline="central" textAnchor="middle" fontSize={size * 0.26}>
+        {done}/{total}
+      </text>
+    </svg>
+  )
+}
+
+export function ProgressBar({ done, total }: { done: number; total: number }) {
+  const pct = total ? Math.round((done / total) * 100) : 0
+  return (
+    <div className={`progress ${total && done >= total ? 'done' : ''}`} role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
+      <div style={{ width: `${pct}%` }} />
+    </div>
+  )
+}
+
+export function DutyStatus({ duty, today }: { duty: Duty; today: string }) {
+  if (duty.cancelled) return <span className="badge anon">Cancelado</span>
+  if (duty.total && duty.checked >= duty.total) return <span className="badge done">Feito</span>
+  if (duty.end_date < today) return <span className="badge late">{duty.checked ? `${duty.checked}/${duty.total}` : 'Não marcado'}</span>
+  if (duty.date <= today) return <span className="badge pending">{duty.checked}/{duty.total}</span>
+  return null
+}
+
+// ---------- Linha de escala ----------
+
+export function DutyRow({ duty, today, base, showDate = true }: { duty: Duty; today: string; base: string; showDate?: boolean }) {
+  const rel = relative(duty.date, today)
+  const top = ['hoje', 'amanhã', 'ontem'].includes(rel) ? rel : WEEKDAYS_SHORT[weekday(duty.date)]
+  const bottom = duty.end_date !== duty.date ? `${duty.date.slice(8)} a ${ddmm(duty.end_date)}` : ddmm(duty.date)
+  return (
+    <Link
+      to={`${base}/dia/${duty.rule_id}/${duty.date}`}
+      className={`list-row ${duty.is_mine ? 'mine' : ''} ${duty.cancelled ? 'off' : ''}`}
+    >
+      {showDate && (
+        <span className="when">
+          <strong>{top}</strong>
+          {bottom}
+        </span>
+      )}
+      <Avatar name={duty.assignee?.name} id={duty.assignee?.membership_id} size="sm" />
+      <span className="grow">
+        <span style={{ fontWeight: 600 }}>{duty.is_mine ? 'Você' : duty.assignee?.name ?? 'Ninguém'}</span>
+        <span className="muted small" style={{ display: 'block' }}>
+          {duty.rule_name}
+          {duty.reassigned && duty.original_assignee ? `, no lugar de ${duty.original_assignee.name}` : ''}
+        </span>
+      </span>
+      <DutyStatus duty={duty} today={today} />
+    </Link>
+  )
+}
+
+// ---------- Estados ----------
+
+export function Loading() {
+  return <div className="skeleton" aria-label="Carregando" />
+}
+
+export function ErrorBox({ error }: { error: unknown }) {
+  return <p className="error-text">{error instanceof Error ? error.message : 'Algo deu errado.'}</p>
+}
+
+// ---------- Toast ----------
+
+type ToastState = { text: string; kind: 'ok' | 'error' } | null
+const ToastCtx = createContext<(text: string, kind?: 'ok' | 'error') => void>(() => {})
+
+export function ToastProvider({ children }: { children: ReactNode }) {
+  const [toast, setToast] = useState<ToastState>(null)
+  const show = useCallback((text: string, kind: 'ok' | 'error' = 'ok') => setToast({ text, kind }), [])
+  useEffect(() => {
+    if (!toast) return
+    const t = setTimeout(() => setToast(null), toast.kind === 'error' ? 5000 : 3500)
+    return () => clearTimeout(t)
+  }, [toast])
+  return (
+    <ToastCtx.Provider value={show}>
+      {children}
+      <div aria-live="polite">{toast && <div className={`toast ${toast.kind === 'error' ? 'error' : ''}`}>{toast.text}</div>}</div>
+    </ToastCtx.Provider>
+  )
+}
+
+export const useToast = () => useContext(ToastCtx)

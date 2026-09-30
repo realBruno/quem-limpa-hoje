@@ -1,0 +1,57 @@
+// Datas vêm da API como "AAAA-MM-DD" (data local do apartamento)
+
+export const WEEKDAYS = ['segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado', 'domingo']
+export const WEEKDAYS_SHORT = ['seg', 'ter', 'qua', 'qui', 'sex', 'sáb', 'dom']
+
+export function parseDate(iso: string): Date {
+  const [y, m, d] = iso.slice(0, 10).split('-').map(Number)
+  return new Date(y, m - 1, d)
+}
+
+export function toIso(d: Date): string {
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
+}
+
+export function addDays(iso: string, n: number): string {
+  const d = parseDate(iso)
+  d.setDate(d.getDate() + n)
+  return toIso(d)
+}
+
+/** 0 = segunda ... 6 = domingo (igual à API) */
+export function weekday(iso: string): number {
+  return (parseDate(iso).getDay() + 6) % 7
+}
+
+export function ddmm(iso: string): string {
+  const d = parseDate(iso)
+  return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}`
+}
+
+/** "qua, 30/09" */
+export function shortDay(iso: string): string {
+  return `${WEEKDAYS_SHORT[weekday(iso)]}, ${ddmm(iso)}`
+}
+
+/** "quarta, 30/09" ou "sáb 03 a dom 04/10" para ocorrências de vários dias */
+export function dutyWhen(start: string, end: string): string {
+  if (start === end) return `${WEEKDAYS[weekday(start)]}, ${ddmm(start)}`
+  const s = parseDate(start)
+  return `${WEEKDAYS_SHORT[weekday(start)]} ${String(s.getDate()).padStart(2, '0')} a ${shortDay(end).replace(',', '')}`
+}
+
+/** "hoje", "amanhã", "em 3 dias", "ontem"... */
+export function relative(iso: string, today: string): string {
+  const diff = Math.round((parseDate(iso).getTime() - parseDate(today).getTime()) / 86_400_000)
+  if (diff === 0) return 'hoje'
+  if (diff === 1) return 'amanhã'
+  if (diff === -1) return 'ontem'
+  if (diff > 1 && diff < 7) return WEEKDAYS[weekday(iso)]
+  if (diff >= 7) return `em ${diff} dias`
+  return `há ${-diff} dias`
+}
+
+export function mondayOf(iso: string): string {
+  return addDays(iso, -weekday(iso))
+}
