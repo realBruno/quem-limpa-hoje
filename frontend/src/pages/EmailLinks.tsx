@@ -49,7 +49,7 @@ export function ResetPassword() {
         <label className="field">
           Nova senha
           <input className="input" name="password" type="password" required minLength={8} autoComplete="new-password" />
-          <span className="hint">Pelo menos 8 caracteres. Os outros aparelhos vão pedir login de novo.</span>
+          <span className="hint">Pelo menos 8 caracteres. Evite sequências (1234), datas e palavras óbvias; uma frase curta funciona bem. Os outros aparelhos vão pedir login de novo.</span>
         </label>
         {reset.error && <ErrorBox error={reset.error} />}
         <button className="btn primary block" disabled={reset.isPending || !token}>Salvar e entrar</button>
