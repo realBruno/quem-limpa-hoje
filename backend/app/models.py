@@ -252,6 +252,9 @@ class Feedback(Base):
     rule_id: Mapped[int] = mapped_column(ForeignKey("schedule_rules.id"))
     date: Mapped[dt.date] = mapped_column(Date)
     item_id: Mapped[int | None] = mapped_column(ForeignKey("checklist_items.id"), nullable=True)
+    # Quem estava na vez quando o apontamento foi feito (NÃO é o autor). Fica gravado
+    # para uma troca ou ajuste posterior não passar o apontamento para outra pessoa.
+    about_id: Mapped[int | None] = mapped_column(ForeignKey("memberships.id"), nullable=True)
     text: Mapped[str] = mapped_column(Text)
     publish_at: Mapped[datetime] = mapped_column(DateTime, index=True)
     hidden: Mapped[bool] = mapped_column(Boolean, default=False)

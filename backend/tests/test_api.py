@@ -278,6 +278,35 @@ def test_anonymous_feedback_is_published_in_batch(republica):
     assert r.json()["reply"] == "Limpei de novo hoje cedo"
 
 
+def test_feedback_stays_with_who_was_on_duty(republica):
+    base, p = republica["base"], republica["people"]
+    rid = rule_id(p["Bob"], base, "Banheiro")
+    r = p["Bob"].post(f"{base}/feedback", json={"rule_id": rid, "date": "2026-09-30", "text": "Faltou o box"})
+    assert r.status_code == 201
+    # Depois do apontamento, o admin passa o dia de Lucas para Carla
+    carla = next(m["id"] for m in p["Aline"].get(base).json()["members"] if m["name"] == "Carla")
+    r = p["Aline"].put(f"{base}/duties/{rid}/2026-09-30/override", json={"membership_id": carla})
+    assert r.status_code == 200
+
+    clock.set_now(datetime(2026, 9, 30, 23, 30, tzinfo=timezone.utc))
+    fb = p["Aline"].get(f"{base}/feedback").json()[0]
+    assert fb["about"]["name"] == "Lucas"
+    assert p["Carla"].post(f"{base}/feedback/{fb['id']}/reply", json={"text": "x"}).status_code == 403
+    assert p["Lucas"].post(f"{base}/feedback/{fb['id']}/reply", json={"text": "Vou refazer"}).status_code == 200
+
+
+def test_admin_cannot_rewrite_past_duties(republica):
+    base, p = republica["base"], republica["people"]
+    rid = rule_id(p["Aline"], base, "Banheiro")
+    bob = next(m["id"] for m in p["Aline"].get(base).json()["members"] if m["name"] == "Bob")
+    clock.set_now(datetime(2026, 10, 7, 13, 0, tzinfo=timezone.utc))  # quarta seguinte
+    past = p["Aline"].put(f"{base}/duties/{rid}/2026-09-30/override", json={"membership_id": bob})
+    assert past.status_code == 400
+    assert p["Aline"].delete(f"{base}/duties/{rid}/2026-09-30/override").status_code == 400
+    today = p["Aline"].put(f"{base}/duties/{rid}/2026-10-07/override", json={"cancelled": True})
+    assert today.status_code == 200
+
+
 def test_cannot_give_feedback_on_own_or_future_duty(republica):
     base, p = republica["base"], republica["people"]
     rid = rule_id(p["Lucas"], base, "Banheiro")
