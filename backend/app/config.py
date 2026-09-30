@@ -1,13 +1,18 @@
 from functools import lru_cache
 
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+DEV_JWT_SECRET = "dev-only-troque-este-segredo-em-producao-0000"
+# Valores de exemplo que aparecem no repositório: quem tem o código conhece
+_PUBLIC_SECRETS = {DEV_JWT_SECRET, "troque-por-um-segredo-longo-e-aleatorio"}
 
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     database_url: str = "postgresql+psycopg://qlh:qlh@localhost:5432/qlh"
-    jwt_secret: str = "dev-only-troque-este-segredo-em-producao-0000"
+    jwt_secret: str = DEV_JWT_SECRET
     jwt_algorithm: str = "HS256"
     token_ttl_hours: int = 24 * 7
     cookie_name: str = "qlh_session"
@@ -18,6 +23,17 @@ class Settings(BaseSettings):
     join_attempts_per_window: int = 10
     login_attempts_per_window: int = 10
     rate_window_seconds: int = 15 * 60
+
+    @model_validator(mode="after")
+    def secret_is_safe_in_production(self) -> "Settings":
+        """Em produção (COOKIE_SECURE=true), recusa subir com um segredo conhecido
+        ou curto: com ele, qualquer um geraria um token de qualquer usuário."""
+        if self.cookie_secure and (self.jwt_secret in _PUBLIC_SECRETS or len(self.jwt_secret) < 32):
+            raise ValueError(
+                "JWT_SECRET inseguro. Gere um com: "
+                'python -c "import secrets; print(secrets.token_urlsafe(48))"'
+            )
+        return self
 
 
 @lru_cache
