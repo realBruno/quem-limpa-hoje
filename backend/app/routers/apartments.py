@@ -198,6 +198,8 @@ def remove(membership_id: int, me: Membership = Depends(admin_membership), db: S
     if target.id == me.id:
         raise bad_request("Para sair, use a opção de sair do apartamento.")
     remove_member(db, target, apartment_today(me.apartment))
+    # Quem foi removido conhece o código: sem trocar, entraria de novo na hora
+    me.apartment.invite_code = _unique_code(db)
     db.commit()
 
 

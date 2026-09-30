@@ -293,6 +293,17 @@ def test_leaving_removes_from_future_rotation(republica):
     assert p["Bob"].get(base).status_code == 404
 
 
+def test_removed_member_cannot_rejoin_with_old_code(republica):
+    base, p = republica["base"], republica["people"]
+    old = republica["apt"]["invite_code"]
+    bob_id = next(m["id"] for m in p["Aline"].get(base).json()["members"] if m["name"] == "Bob")
+    assert p["Aline"].delete(f"{base}/members/{bob_id}").status_code == 204
+    assert p["Bob"].post("/api/apartments/join", json={"code": old}).status_code == 404
+    new = p["Aline"].get(base).json()["invite_code"]
+    assert new != old
+    assert p["Bob"].post("/api/apartments/join", json={"code": new}).status_code == 200
+
+
 def test_last_admin_cannot_leave_without_successor(republica):
     base, p = republica["base"], republica["people"]
     assert p["Aline"].post(f"{base}/leave").status_code == 400

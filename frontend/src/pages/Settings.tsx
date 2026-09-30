@@ -107,7 +107,7 @@ function Members({ apt }: { apt: Apartment }) {
     const { m, role } = b as { m: number; role: string }
     return api.put(`/apartments/${apt.id}/members/${m}/role`, { role })
   }, 'Permissão atualizada')
-  const remove = useAction((m) => api.del(`/apartments/${apt.id}/members/${m}`), 'Morador removido da escala')
+  const remove = useAction((m) => api.del(`/apartments/${apt.id}/members/${m}`), 'Morador removido. O código de convite mudou.')
   return (
     <section className="stack">
       <h2>Moradores</h2>
