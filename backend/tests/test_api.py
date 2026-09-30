@@ -119,6 +119,22 @@ def test_login_does_not_reveal_which_emails_exist(make_user):
     assert r1.json() == r2.json()
 
 
+def test_failed_logins_from_one_ip_do_not_lock_out_others(make_user):
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    vitima = make_user("Vitima")
+    email = vitima.me["email"]
+    atacante = TestClient(app, client=("10.0.0.66", 50000))
+    codes = [atacante.post("/api/auth/login", json={"email": email, "password": "chute-errado"}).status_code for _ in range(12)]
+    assert codes[:10] == [401] * 10
+    assert codes[10:] == [429, 429]
+    # A dona da conta, de outro IP, continua entrando
+    dona = TestClient(app, client=("10.0.0.7", 50000))
+    assert dona.post("/api/auth/login", json={"email": email, "password": "senha-forte-123"}).status_code == 200
+
+
 # ---------- Checklist ----------
 
 
