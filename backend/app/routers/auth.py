@@ -10,6 +10,7 @@ from ..config import get_settings
 from ..db import get_db
 from ..deps import apartment_today, current_user
 from ..models import Membership, Role, User
+from ..passwords import password_problem
 from ..ratelimit import limiter
 from ..services import remove_member
 from ..schemas import (
@@ -42,6 +43,12 @@ def _too_many() -> HTTPException:
     return HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Muitas tentativas. Espere alguns minutos.")
 
 
+def _ensure_strong(password: str, name: str, email: str) -> None:
+    problem = password_problem(password, name, email)
+    if problem:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, problem)
+
+
 def _send_verification(tasks: BackgroundTasks, user: User) -> None:
     token = create_link_token(user.id, "verify", VERIFY_TTL, email=user.email)
     link = f"{get_settings().app_url}/verificar-email?token={token}"
@@ -70,6 +77,7 @@ def _set_session(response: Response, user: User) -> None:
 @router.post("/register", response_model=UserOut, status_code=status.HTTP_201_CREATED)
 def register(data: RegisterIn, response: Response, tasks: BackgroundTasks, db: Session = Depends(get_db)):
     email = data.email.lower()
+    _ensure_strong(data.password, data.name, email)
     if db.scalar(select(User).where(User.email == email)):
         raise HTTPException(status.HTTP_409_CONFLICT, "Já existe uma conta com esse e-mail.")
     user = User(name=data.name, email=email, password_hash=hash_password(data.password))
@@ -120,6 +128,7 @@ def change_password(
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Muitas tentativas. Espere alguns minutos.")
     if not verify_password(data.current_password, user.password_hash):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "A senha atual não confere.")
+    _ensure_strong(data.new_password, user.name, user.email)
     user.password_hash = hash_password(data.new_password)
     user.session_version += 1
     db.commit()
@@ -172,6 +181,7 @@ def reset_password(data: ResetIn, response: Response, db: Session = Depends(get_
     user = db.get(User, int(claims["sub"])) if claims else None
     if user is None or claims.get("sv") != user.session_version or claims.get("email") != user.email:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Esse link é inválido ou já expirou. Peça outro.")
+    _ensure_strong(data.new_password, user.name, user.email)
     user.password_hash = hash_password(data.new_password)
     user.session_version += 1
     if user.email_verified_at is None:  # quem recebeu o link é dono do e-mail

@@ -179,7 +179,7 @@ function Account() {
         <label className="field">
           Nova senha
           <input className="input" name="new" type="password" required minLength={8} autoComplete="new-password" />
-          <span className="hint">Pelo menos 8 caracteres.</span>
+          <span className="hint">Pelo menos 8 caracteres. Evite sequências (1234), datas e palavras óbvias; uma frase curta funciona bem.</span>
         </label>
         {password.error && <ErrorBox error={password.error} />}
         <button className="btn sm" disabled={password.isPending}>Trocar senha</button>

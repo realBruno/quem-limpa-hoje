@@ -111,6 +111,7 @@ Por isso o banheiro fica ligado ao fim de semana: as duas regras têm a mesma or
 - **Isolamento entre apartamentos**: todo acesso passa por `current_membership`, que confere se você é membro ativo do apartamento da URL. Quem não é recebe 404, e não 403, para não confirmar que o apartamento existe.
 - **Código de convite**: 8 caracteres de um alfabeto de 31 (~850 bilhões de combinações), com limite de 10 tentativas a cada 15 minutos por usuário.
 - **Links por e-mail** (confirmar e-mail, redefinir senha): tokens assinados com propósito próprio, que não servem como sessão e vice-versa. O de senha vale 1 hora e uma vez só (muda junto com a senha). "Esqueci minha senha" responde igual exista ou não a conta, e o envio roda depois da resposta. O token sai da barra de endereço assim que a página abre.
+- **Senha forte**: em vez de regras de composição, a força é estimada com o [zxcvbn](https://github.com/dwolfhub/zxcvbn-python) (nota mínima 3 de 4). Sequências, repetições, teclas vizinhas, datas, senhas conhecidas e o próprio nome ou e-mail são recusados, com a explicação em português. Vale no cadastro, na troca e na redefinição.
 - **Login**: senhas com bcrypt, limite de tentativas por e-mail e por IP, e o bcrypt roda mesmo quando o e-mail não existe, para o tempo de resposta não revelar quais contas existem.
 
 ## Limitações conhecidas e próximos passos

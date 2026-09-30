@@ -83,7 +83,7 @@ export default function Auth() {
                   minLength={mode === 'register' ? 8 : undefined}
                   autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
                 />
-                {mode === 'register' && <span className="hint">Pelo menos 8 caracteres.</span>}
+                {mode === 'register' && <span className="hint">Pelo menos 8 caracteres. Evite sequências (1234), datas e palavras óbvias; uma frase curta funciona bem.</span>}
               </label>
             )}
             {error && <p className="error-text" role="alert">{error}</p>}
