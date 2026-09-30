@@ -208,7 +208,7 @@ export default function DutyPage() {
 
       {can_give_feedback && <FeedbackForm detail={q.data} onDone={refresh} />}
 
-      {isAdmin && <AdminOverride ruleId={duty.rule_id} date={duty.date} reassigned={duty.reassigned || duty.cancelled} onDone={refresh} />}
+      {isAdmin && duty.end_date >= today && <AdminOverride ruleId={duty.rule_id} date={duty.date} reassigned={duty.reassigned || duty.cancelled} onDone={refresh} />}
     </div>
   )
 }
@@ -225,6 +225,7 @@ function AdminOverride({ ruleId, date, reassigned, onDone }: { ruleId: number; d
   const clear = useMutation({
     mutationFn: () => api.del(`/apartments/${id}/duties/${ruleId}/${date}/override`),
     onSuccess: () => { toast('Dia voltou para a escala normal'); onDone() },
+    onError: (e) => toast(e.message, 'error'),
   })
 
   function submit(e: FormEvent<HTMLFormElement>) {

@@ -35,10 +35,17 @@ def next_publish_time(apt: Apartment) -> datetime:
     return candidate.astimezone(timezone.utc).replace(tzinfo=None)
 
 
+def about_id(db: Session, f: Feedback) -> int | None:
+    """De quem era a vez. Apontamentos antigos, sem about_id, caem no cálculo pela escala."""
+    if f.about_id is not None:
+        return f.about_id
+    duty = get_duty(db, db.get(ScheduleRule, f.rule_id), f.date)
+    return duty.membership_id if duty else None
+
+
 def feedback_out(db: Session, f: Feedback, names: dict[int, str]) -> FeedbackOut:
     rule = db.get(ScheduleRule, f.rule_id)
     item = db.get(ChecklistItem, f.item_id) if f.item_id else None
-    duty = get_duty(db, rule, f.date)
     apt = db.get(Apartment, f.apartment_id)
     published = f.publish_at.replace(tzinfo=timezone.utc).astimezone(ZoneInfo(apt.timezone)).date()
     return FeedbackOut(
@@ -51,7 +58,7 @@ def feedback_out(db: Session, f: Feedback, names: dict[int, str]) -> FeedbackOut
         published_on=published,
         reply=f.reply,
         hidden=f.hidden,
-        about=person(names, duty.membership_id) if duty else None,
+        about=person(names, about_id(db, f)),
     )
 
 
@@ -80,6 +87,7 @@ def create_feedback(
             rule_id=rule.id,
             date=data.date,
             item_id=data.item_id,
+            about_id=duty.membership_id,
             text=data.text,
             publish_at=publish_at,
         )
@@ -129,8 +137,7 @@ def reply(
     except ValueError as e:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Apontamento não encontrado.") from e
     f = _get_published(db, me, fid)
-    duty = get_duty(db, db.get(ScheduleRule, f.rule_id), f.date)
-    if duty is None or duty.membership_id != me.id:
+    if about_id(db, f) != me.id:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Só quem estava na vez pode responder.")
     f.reply = data.text
     f.replied_at = clock.utcnow_naive()
