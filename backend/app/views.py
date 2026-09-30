@@ -6,7 +6,7 @@ from fastapi import HTTPException, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from .models import Membership, ScheduleRule, User
+from .models import Membership, Role, ScheduleRule, User
 from .scheduling import Duty
 from .schemas import DutyOut, PersonRef
 
@@ -48,6 +48,16 @@ def duty_out(d: Duty, names: dict[int, str], me: Membership) -> DutyOut:
 def active_count(db: Session, apartment_id: int) -> int:
     return db.scalar(
         select(func.count()).where(Membership.apartment_id == apartment_id, Membership.active.is_(True))
+    )
+
+
+def admin_count(db: Session, apartment_id: int) -> int:
+    return db.scalar(
+        select(func.count()).where(
+            Membership.apartment_id == apartment_id,
+            Membership.active.is_(True),
+            Membership.role == Role.admin,
+        )
     )
 
 

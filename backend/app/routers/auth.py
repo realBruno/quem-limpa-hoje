@@ -1,14 +1,18 @@
+import secrets
+
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..config import get_settings
 from ..db import get_db
-from ..deps import current_user
-from ..models import User
+from ..deps import apartment_today, current_user
+from ..models import Membership, Role, User
 from ..ratelimit import limiter
-from ..schemas import LoginIn, PasswordChangeIn, RegisterIn, UserOut
+from ..services import remove_member
+from ..schemas import AccountDeleteIn, LoginIn, PasswordChangeIn, RegisterIn, UserOut
 from ..security import DUMMY_HASH, create_token, hash_password, verify_password
+from ..views import active_count, admin_count
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -91,6 +95,45 @@ def logout_all(response: Response, user: User = Depends(current_user), db: Sessi
     user.session_version += 1
     db.commit()
     response.delete_cookie(get_settings().cookie_name, path="/")
+
+
+@router.post("/account/delete", status_code=status.HTTP_204_NO_CONTENT)
+def delete_account(
+    data: AccountDeleteIn, response: Response, user: User = Depends(current_user), db: Session = Depends(get_db)
+):
+    """Exclui a conta (LGPD): sai de todos os apartamentos e apaga nome, e-mail e senha.
+
+    A linha do usuário fica, anonimizada, para o histórico da escala continuar
+    fazendo sentido ("Conta excluída" limpou em 12/09).
+    """
+    s = get_settings()
+    if not limiter.hit(f"password:{user.id}", s.login_attempts_per_window, s.rate_window_seconds):
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Muitas tentativas. Espere alguns minutos.")
+    if not verify_password(data.password, user.password_hash):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "A senha não confere.")
+    memberships = db.scalars(
+        select(Membership).where(Membership.user_id == user.id, Membership.active.is_(True))
+    ).all()
+    blocked = [
+        m.apartment.name
+        for m in memberships
+        if m.role == Role.admin
+        and admin_count(db, m.apartment_id) == 1
+        and active_count(db, m.apartment_id) > 1
+    ]
+    if blocked:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            f"Antes de excluir a conta, passe a administração para outra pessoa em: {', '.join(blocked)}.",
+        )
+    for m in memberships:
+        remove_member(db, m, apartment_today(m.apartment))
+    user.name = "Conta excluída"
+    user.email = f"excluida-{user.id}-{secrets.token_hex(4)}@conta-excluida.invalid"
+    user.password_hash = hash_password(secrets.token_urlsafe(32))
+    user.session_version += 1
+    db.commit()
+    response.delete_cookie(s.cookie_name, path="/")
 
 
 @router.get("/me", response_model=UserOut)
