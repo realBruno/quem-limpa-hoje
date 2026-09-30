@@ -19,7 +19,7 @@ Escala de limpeza para apartamentos compartilhados (repúblicas, residência est
 ## Rodar com Docker
 
 ```bash
-cp .env.example .env        # troque as senhas antes de publicar
+cp .env.example .env        # troque POSTGRES_PASSWORD e JWT_SECRET (o compose não sobe sem eles)
 docker compose up -d --build
 docker compose exec api python -m app.seed   # opcional: dados de demonstração
 ```
@@ -34,7 +34,7 @@ Precisa de Python 3.11+, Node 20+ e um Postgres. O do Docker serve: `docker comp
 # API
 cd backend
 pip install -r requirements.txt -r requirements-dev.txt
-export DATABASE_URL=postgresql+psycopg://qlh:qlh@localhost:5432/qlh
+export DATABASE_URL=postgresql+psycopg://qlh:<POSTGRES_PASSWORD do .env>@localhost:5432/qlh
 alembic upgrade head
 python -m app.seed               # opcional
 uvicorn app.main:app --reload    # http://localhost:8000/docs
@@ -85,6 +85,8 @@ Por isso o banheiro fica ligado ao fim de semana: as duas regras têm a mesma or
   - Limite de 5 por pessoa por dia, contado só em memória (nunca no banco nem em log).
   - O que isso **não** cobre: quem administra o servidor com acesso ao Postgres ainda consegue estimar a ordem das escritas (colunas internas como `xmin`) e, com esforço, cruzar com outras ações. O anonimato vale entre moradores; quem opera o servidor precisa ser de confiança.
 - **Sessão em cookie `HttpOnly` + `SameSite=Lax`**: JavaScript não lê o token (reduz o impacto de XSS) e o cookie não vai em POSTs vindos de outros sites (CSRF). Em produção, use HTTPS e `COOKIE_SECURE=true`.
+- **Segredos obrigatórios**: o compose não sobe sem `JWT_SECRET` e `POSTGRES_PASSWORD` no `.env`. Com `COOKIE_SECURE=true`, a API também se recusa a subir se o `JWT_SECRET` for um dos valores de exemplo do repositório ou tiver menos de 32 caracteres (com um segredo conhecido, qualquer um geraria o token de qualquer usuário).
+- **Cabeçalhos do nginx**: CSP só com scripts do próprio site, `X-Frame-Options`, `Permissions-Policy` e HSTS (vale quando há HTTPS na frente).
 - **Isolamento entre apartamentos**: todo acesso passa por `current_membership`, que confere se você é membro ativo do apartamento da URL. Quem não é recebe 404, e não 403, para não confirmar que o apartamento existe.
 - **Código de convite**: 8 caracteres de um alfabeto de 31 (~850 bilhões de combinações), com limite de 10 tentativas a cada 15 minutos por usuário.
 - **Login**: senhas com bcrypt, limite de tentativas por e-mail e por IP, e o bcrypt roda mesmo quando o e-mail não existe, para o tempo de resposta não revelar quais contas existem.
