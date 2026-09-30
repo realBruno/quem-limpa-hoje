@@ -20,7 +20,7 @@ from ..schemas import (
 )
 from ..security import generate_invite_code, normalize_invite_code
 from ..services import add_member_to_rules, remove_member
-from ..views import bad_request
+from ..views import active_count, admin_count, bad_request
 
 router = APIRouter(prefix="/api/apartments", tags=["apartamentos"])
 
@@ -164,27 +164,9 @@ def regenerate_code(me: Membership = Depends(admin_membership), db: Session = De
     return _apartment_out(db, me.apartment, me)
 
 
-def _admins(db: Session, apartment_id: int) -> int:
-    return db.scalar(
-        select(func.count()).where(
-            Membership.apartment_id == apartment_id,
-            Membership.active.is_(True),
-            Membership.role == Role.admin,
-        )
-    )
-
-
-def _active_count(db: Session, apartment_id: int) -> int:
-    return db.scalar(
-        select(func.count()).where(
-            Membership.apartment_id == apartment_id, Membership.active.is_(True)
-        )
-    )
-
-
 @router.post("/{apartment_id}/leave", status_code=status.HTTP_204_NO_CONTENT)
 def leave(me: Membership = Depends(current_membership), db: Session = Depends(get_db)):
-    if me.role == Role.admin and _admins(db, me.apartment_id) == 1 and _active_count(db, me.apartment_id) > 1:
+    if me.role == Role.admin and admin_count(db, me.apartment_id) == 1 and active_count(db, me.apartment_id) > 1:
         raise bad_request("Promova outra pessoa a admin antes de sair.")
     remove_member(db, me, apartment_today(me.apartment))
     db.commit()
@@ -213,7 +195,7 @@ def set_role(
     target = db.get(Membership, membership_id)
     if target is None or target.apartment_id != me.apartment_id or not target.active:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Membro não encontrado.")
-    if target.role == Role.admin and data.role == Role.member and _admins(db, me.apartment_id) == 1:
+    if target.role == Role.admin and data.role == Role.member and admin_count(db, me.apartment_id) == 1:
         raise bad_request("O apartamento precisa de pelo menos um admin.")
     target.role = data.role
     db.commit()

@@ -120,6 +120,10 @@ function Account() {
     mutationFn: (body: { current_password: string; new_password: string }) => api.post('/auth/password', body),
     onSuccess: () => toast('Senha trocada. Os outros aparelhos vão pedir login de novo.'),
   })
+  const deleteAccount = useMutation({
+    mutationFn: (password: string) => api.post('/auth/account/delete', { password }),
+    onSuccess: () => qc.resetQueries(),
+  })
   const logoutAll = useMutation({
     mutationFn: () => api.post('/auth/logout-all'),
     onSuccess: () => qc.resetQueries(),
@@ -134,6 +138,12 @@ function Account() {
       { current_password: String(data.get('current')), new_password: String(data.get('new')) },
       { onSuccess: () => form.reset() },
     )
+  }
+
+  const onDelete = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault()
+    const password = String(new FormData(e.currentTarget).get('password'))
+    if (confirm('Excluir sua conta? Isso não pode ser desfeito.')) deleteAccount.mutate(password)
   }
 
   return (
@@ -163,6 +173,20 @@ function Account() {
           Sair de todos os aparelhos
         </button>
       </div>
+      <form className="stack" style={{ marginTop: 20, gap: 8 }} onSubmit={onDelete}>
+        <h3 style={{ margin: 0, fontSize: '1rem' }}>Excluir minha conta</h3>
+        <p className="hint">
+          Você sai de todos os apartamentos e seu nome e e-mail são apagados. Nas escalas antigas, seus dias aparecem como "Conta excluída".
+        </p>
+        <label className="field">
+          Confirme com sua senha
+          <input className="input" name="password" type="password" required autoComplete="current-password" />
+        </label>
+        {deleteAccount.error && <ErrorBox error={deleteAccount.error} />}
+        <button className="btn ghost sm" disabled={deleteAccount.isPending} style={{ color: 'var(--atrasado-texto)' }}>
+          Excluir minha conta
+        </button>
+      </form>
     </details>
   )
 }

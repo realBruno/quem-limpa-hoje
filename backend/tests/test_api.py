@@ -175,6 +175,38 @@ def test_failed_logins_from_one_ip_do_not_lock_out_others(make_user):
     assert dona.post("/api/auth/login", json={"email": email, "password": "senha-forte-123"}).status_code == 200
 
 
+def test_delete_account_anonymizes_and_keeps_history(republica, make_user):
+    base, p = republica["base"], republica["people"]
+    bob = p["Bob"]
+    email = bob.me["email"]
+    wrong = bob.post("/api/auth/account/delete", json={"password": "errada"})
+    assert wrong.status_code == 400
+    assert bob.post("/api/auth/account/delete", json={"password": "senha-forte-123"}).status_code == 204
+
+    assert bob.get("/api/auth/me").status_code == 401
+    assert bob.post("/api/auth/login", json={"email": email, "password": "senha-forte-123"}).status_code == 401
+    # Saiu do apartamento e o nome sumiu
+    names = [m["name"] for m in p["Aline"].get(base).json()["members"]]
+    assert "Bob" not in names
+    s = p["Aline"].get(f"{base}/schedule", params={"start": "2026-09-30", "end": "2026-11-30"}).json()
+    assert all(d["assignee"] is None or d["assignee"]["name"] != "Bob" for d in s)
+    # O e-mail fica livre para uma conta nova
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    r = TestClient(app).post("/api/auth/register", json={"name": "Bob", "email": email, "password": "senha-nova-123"})
+    assert r.status_code == 201
+
+
+def test_last_admin_cannot_delete_account_without_successor(republica):
+    aline = republica["people"]["Aline"]
+    r = aline.post("/api/auth/account/delete", json={"password": "senha-forte-123"})
+    assert r.status_code == 400
+    assert "Apto 302" in r.json()["detail"]
+    assert aline.get("/api/auth/me").status_code == 200
+
+
 # ---------- Checklist ----------
 
 
