@@ -17,6 +17,7 @@ class Settings(BaseSettings):
     # Limites de tentativas (em memória; em produção, mover para Redis)
     join_attempts_per_window: int = 10
     login_attempts_per_window: int = 10
+    feedback_per_day: int = 5
     rate_window_seconds: int = 15 * 60
 
 

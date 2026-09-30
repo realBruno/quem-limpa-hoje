@@ -207,6 +207,9 @@ export default function DutyPage() {
       )}
 
       {can_give_feedback && <FeedbackForm detail={q.data} onDone={refresh} />}
+      {!duty.is_mine && duty.date <= today && apt.data.members.length < 3 && (
+        <p className="hint">Apontamentos anônimos só existem com 3 moradores ou mais: com menos, daria para saber quem escreveu.</p>
+      )}
 
       {isAdmin && <AdminOverride ruleId={duty.rule_id} date={duty.date} reassigned={duty.reassigned || duty.cancelled} onDone={refresh} />}
     </div>

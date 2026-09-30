@@ -270,6 +270,46 @@ def test_cannot_give_feedback_on_own_or_future_duty(republica):
     assert own.status_code == future.status_code == 400
 
 
+def test_no_anonymous_feedback_with_two_members(make_user):
+    ana, beto = make_user("Ana"), make_user("Beto")
+    apt = ana.post("/api/apartments", json={"name": "Apto 101", "preset": "republica"}).json()
+    base = f"/api/apartments/{apt['id']}"
+    assert beto.post("/api/apartments/join", json={"code": apt["invite_code"]}).status_code == 200
+    rid = rule_id(ana, base, "Banheiro")
+    # Quem não está na vez tenta apontar sobre a outra pessoa
+    on_duty = ana.get(f"{base}/duties/{rid}/2026-09-30").json()["duty"]["assignee"]["name"]
+    other = ana if on_duty == "Beto" else beto
+    assert other.get(f"{base}/duties/{rid}/2026-09-30").json()["can_give_feedback"] is False
+    r = other.post(f"{base}/feedback", json={"rule_id": rid, "date": "2026-09-30", "text": "Faltou o box"})
+    assert r.status_code == 400
+    assert "3 moradores" in r.json()["detail"]
+
+
+def test_feedback_is_rate_limited_per_day(republica):
+    base, p = republica["base"], republica["people"]
+    rid = rule_id(p["Bob"], base, "Banheiro")
+    body = {"rule_id": rid, "date": "2026-09-30", "text": "Faltou o box"}
+    codes = [p["Bob"].post(f"{base}/feedback", json=body).status_code for _ in range(6)]
+    assert codes == [201] * 5 + [429]
+    assert p["Carla"].post(f"{base}/feedback", json=body).status_code == 201
+
+
+def test_feedback_posts_are_not_access_logged():
+    import logging
+
+    from app.main import HideFeedbackPosts
+
+    def record(method, path):
+        return logging.LogRecord("uvicorn.access", logging.INFO, "", 0, '%s - "%s %s HTTP/%s" %d',
+                                 ("10.0.0.7:5000", method, path, "1.1", 201), None)
+
+    f = HideFeedbackPosts()
+    assert not f.filter(record("POST", "/api/apartments/3/feedback"))
+    assert f.filter(record("GET", "/api/apartments/3/feedback"))
+    assert f.filter(record("POST", "/api/apartments/3/feedback/abc/reply"))
+    assert f.filter(record("POST", "/api/auth/login"))
+
+
 def test_admin_can_hide_feedback(republica):
     base, p = republica["base"], republica["people"]
     rid = rule_id(p["Bob"], base, "Banheiro")
