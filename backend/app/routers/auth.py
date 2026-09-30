@@ -1,20 +1,57 @@
 import secrets
+from datetime import timedelta
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from .. import clock, mailer
 from ..config import get_settings
 from ..db import get_db
 from ..deps import apartment_today, current_user
 from ..models import Membership, Role, User
 from ..ratelimit import limiter
 from ..services import remove_member
-from ..schemas import AccountDeleteIn, LoginIn, PasswordChangeIn, RegisterIn, UserOut
-from ..security import DUMMY_HASH, create_token, hash_password, verify_password
+from ..schemas import (
+    AccountDeleteIn,
+    ForgotIn,
+    LoginIn,
+    PasswordChangeIn,
+    RegisterIn,
+    ResetIn,
+    UserOut,
+    VerifyIn,
+)
+from ..security import (
+    DUMMY_HASH,
+    create_link_token,
+    create_token,
+    decode_link_token,
+    hash_password,
+    verify_password,
+)
 from ..views import active_count, admin_count
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
+
+RESET_TTL = timedelta(hours=1)
+VERIFY_TTL = timedelta(days=2)
+
+
+def _too_many() -> HTTPException:
+    return HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Muitas tentativas. Espere alguns minutos.")
+
+
+def _send_verification(tasks: BackgroundTasks, user: User) -> None:
+    token = create_link_token(user.id, "verify", VERIFY_TTL, email=user.email)
+    link = f"{get_settings().app_url}/verificar-email?token={token}"
+    tasks.add_task(
+        mailer.send,
+        user.email,
+        "Confirme seu e-mail no Quem limpa hoje?",
+        f"Oi, {user.name}!\n\nPara confirmar este e-mail, abra o link abaixo:\n\n{link}\n\n"
+        "O link vale por 2 dias. Se não foi você que criou a conta, ignore esta mensagem.",
+    )
 
 
 def _set_session(response: Response, user: User) -> None:
@@ -31,13 +68,14 @@ def _set_session(response: Response, user: User) -> None:
 
 
 @router.post("/register", response_model=UserOut, status_code=status.HTTP_201_CREATED)
-def register(data: RegisterIn, response: Response, db: Session = Depends(get_db)):
+def register(data: RegisterIn, response: Response, tasks: BackgroundTasks, db: Session = Depends(get_db)):
     email = data.email.lower()
     if db.scalar(select(User).where(User.email == email)):
         raise HTTPException(status.HTTP_409_CONFLICT, "Já existe uma conta com esse e-mail.")
     user = User(name=data.name, email=email, password_hash=hash_password(data.password))
     db.add(user)
     db.commit()
+    _send_verification(tasks, user)
     _set_session(response, user)
     return user
 
@@ -95,6 +133,73 @@ def logout_all(response: Response, user: User = Depends(current_user), db: Sessi
     user.session_version += 1
     db.commit()
     response.delete_cookie(get_settings().cookie_name, path="/")
+
+
+@router.post("/forgot", status_code=status.HTTP_204_NO_CONTENT)
+def forgot_password(data: ForgotIn, request: Request, tasks: BackgroundTasks, db: Session = Depends(get_db)):
+    """Manda o link para redefinir a senha.
+
+    Responde igual exista ou não a conta, e o envio roda depois da resposta:
+    nem o conteúdo nem o tempo de resposta revelam quais e-mails estão cadastrados.
+    """
+    s = get_settings()
+    email = data.email.lower()
+    ip = request.client.host if request.client else "?"
+    if not limiter.hit(f"forgot:{email}", 3, s.rate_window_seconds) or not limiter.hit(
+        f"forgot-ip:{ip}", 20, s.rate_window_seconds
+    ):
+        raise _too_many()
+    user = db.scalar(select(User).where(User.email == email))
+    if user is None:
+        return
+    # sv: o link deixa de valer quando a senha muda (inclusive por ele mesmo)
+    token = create_link_token(user.id, "reset", RESET_TTL, sv=user.session_version, email=user.email)
+    link = f"{s.app_url}/redefinir-senha?token={token}"
+    tasks.add_task(
+        mailer.send,
+        user.email,
+        "Redefinir sua senha no Quem limpa hoje?",
+        f"Oi, {user.name}!\n\nPara criar uma senha nova, abra o link abaixo:\n\n{link}\n\n"
+        "O link vale por 1 hora e só pode ser usado uma vez. "
+        "Se não foi você que pediu, ignore esta mensagem: sua senha continua a mesma.",
+    )
+
+
+@router.post("/reset", response_model=UserOut)
+def reset_password(data: ResetIn, response: Response, db: Session = Depends(get_db)):
+    """Define a senha nova pelo link do e-mail, derruba as outras sessões e já entra."""
+    claims = decode_link_token(data.token, "reset")
+    user = db.get(User, int(claims["sub"])) if claims else None
+    if user is None or claims.get("sv") != user.session_version or claims.get("email") != user.email:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Esse link é inválido ou já expirou. Peça outro.")
+    user.password_hash = hash_password(data.new_password)
+    user.session_version += 1
+    if user.email_verified_at is None:  # quem recebeu o link é dono do e-mail
+        user.email_verified_at = clock.utcnow_naive()
+    db.commit()
+    _set_session(response, user)
+    return user
+
+
+@router.post("/verify", status_code=status.HTTP_204_NO_CONTENT)
+def verify_email(data: VerifyIn, db: Session = Depends(get_db)):
+    """Confirma o e-mail pelo link. Não exige login: dá para abrir em outro aparelho."""
+    claims = decode_link_token(data.token, "verify")
+    user = db.get(User, int(claims["sub"])) if claims else None
+    if user is None or claims.get("email") != user.email:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Esse link é inválido ou já expirou.")
+    if user.email_verified_at is None:
+        user.email_verified_at = clock.utcnow_naive()
+        db.commit()
+
+
+@router.post("/verify/resend", status_code=status.HTTP_204_NO_CONTENT)
+def resend_verification(tasks: BackgroundTasks, user: User = Depends(current_user)):
+    if user.email_verified:
+        return
+    if not limiter.hit(f"verify:{user.id}", 3, get_settings().rate_window_seconds):
+        raise _too_many()
+    _send_verification(tasks, user)
 
 
 @router.post("/account/delete", status_code=status.HTTP_204_NO_CONTENT)

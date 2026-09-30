@@ -53,6 +53,27 @@ pytest
 TEST_DATABASE_URL=postgresql+psycopg://... pytest   # para rodar no Postgres
 ```
 
+## E-mail
+
+O app manda e-mail para confirmar a conta e para "esqueci minha senha", por SMTP. Qualquer provedor serve; dois gratuitos:
+
+**Gmail** (até ~500 e-mails por dia):
+1. Ative a verificação em duas etapas na conta Google.
+2. Crie uma senha de app em https://myaccount.google.com/apppasswords.
+3. No `.env`:
+   ```
+   SMTP_HOST=smtp.gmail.com
+   SMTP_PORT=587
+   SMTP_USER=seu-email@gmail.com
+   SMTP_PASSWORD=a-senha-de-app-de-16-letras
+   SMTP_FROM=Quem limpa hoje? <seu-email@gmail.com>
+   APP_URL=https://endereco-do-site
+   ```
+
+**Brevo** (300 por dia no plano grátis): `SMTP_HOST=smtp-relay.brevo.com`, porta 587, usuário e chave SMTP do painel.
+
+Sem `SMTP_HOST`, nada é enviado: em desenvolvimento a mensagem (com o link) aparece no log da API; em produção (`COOKIE_SECURE=true`) só um aviso, porque o link dá acesso à conta.
+
 ## Como a escala funciona por dentro
 
 A escala **não é salva dia a dia**. Ela é calculada a partir das regras (`schedule_rules` + `rule_slots`). O banco guarda só o que foge da regra:
@@ -89,12 +110,13 @@ Por isso o banheiro fica ligado ao fim de semana: as duas regras têm a mesma or
 - **Cabeçalhos do nginx**: CSP só com scripts do próprio site, `X-Frame-Options`, `Permissions-Policy` e HSTS (vale quando há HTTPS na frente).
 - **Isolamento entre apartamentos**: todo acesso passa por `current_membership`, que confere se você é membro ativo do apartamento da URL. Quem não é recebe 404, e não 403, para não confirmar que o apartamento existe.
 - **Código de convite**: 8 caracteres de um alfabeto de 31 (~850 bilhões de combinações), com limite de 10 tentativas a cada 15 minutos por usuário.
+- **Links por e-mail** (confirmar e-mail, redefinir senha): tokens assinados com propósito próprio, que não servem como sessão e vice-versa. O de senha vale 1 hora e uma vez só (muda junto com a senha). "Esqueci minha senha" responde igual exista ou não a conta, e o envio roda depois da resposta. O token sai da barra de endereço assim que a página abre.
 - **Login**: senhas com bcrypt, limite de tentativas por e-mail e por IP, e o bcrypt roda mesmo quando o e-mail não existe, para o tempo de resposta não revelar quais contas existem.
 
 ## Limitações conhecidas e próximos passos
 
 - O limitador de tentativas fica em memória. Com mais de uma instância da API, mova para o Redis (a interface em `app/ratelimit.py` já está pronta para isso).
-- O cadastro responde "e-mail já existe", o que revela contas. Para evitar, troque por confirmação de e-mail.
+- O cadastro responde "e-mail já existe", o que revela contas. Se alguém cadastrar o seu e-mail antes de você, "esqueci minha senha" devolve a conta a quem recebe os e-mails.
 - Em apartamentos muito pequenos, o anonimato tem limite: o jeito de escrever ou o contexto podem entregar o autor. O lote diário reduz, mas não elimina.
 - Sem notificações ainda. O próximo passo natural é um lembrete por e-mail ou push no dia da limpeza.
 - Sem histórico de "quem deve dia a quem" além da contagem de coberturas.

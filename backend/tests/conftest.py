@@ -71,3 +71,13 @@ def republica(make_user):
         weekly = r.json()["id"]
 
     return {"apt": apt, "base": base, "people": people}
+
+
+@pytest.fixture
+def outbox(monkeypatch):
+    """Captura os e-mails em vez de enviar: lista de (para, assunto, corpo)."""
+    from app import mailer
+
+    sent = []
+    monkeypatch.setattr(mailer, "send", lambda to, subject, body: sent.append((to, subject, body)))
+    return sent

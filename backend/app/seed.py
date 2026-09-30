@@ -34,7 +34,9 @@ def main() -> None:
     for i, (name, _) in enumerate(PEOPLE):
         first = unicodedata.normalize("NFKD", name.split()[0].lower())
         email = "".join(c for c in first if c.isascii()) + "@demo.com"
-        user = User(name=name, email=email, password_hash=hash_password(PASSWORD))
+        user = User(
+            name=name, email=email, password_hash=hash_password(PASSWORD), email_verified_at=clock.utcnow_naive()
+        )
         db.add(user)
         db.flush()
         m = Membership(user_id=user.id, apartment_id=apt.id, role=Role.admin if i == 0 else Role.member)

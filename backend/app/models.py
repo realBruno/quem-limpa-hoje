@@ -76,7 +76,12 @@ class User(Base):
     # Vai no token. Aumentar invalida todas as sessões abertas (troca de senha,
     # "sair de todos os aparelhos")
     session_version: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    email_verified_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+    @property
+    def email_verified(self) -> bool:
+        return self.email_verified_at is not None
 
 
 class Apartment(Base):

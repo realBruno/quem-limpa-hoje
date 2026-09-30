@@ -38,10 +38,24 @@ class AccountDeleteIn(BaseModel):
     password: Annotated[str, Field(max_length=128)]
 
 
+class ForgotIn(BaseModel):
+    email: EmailStr
+
+
+class ResetIn(BaseModel):
+    token: Annotated[str, Field(max_length=2000)]
+    new_password: Annotated[str, Field(min_length=8, max_length=128)]
+
+
+class VerifyIn(BaseModel):
+    token: Annotated[str, Field(max_length=2000)]
+
+
 class UserOut(ORM):
     id: int
     name: str
     email: str
+    email_verified: bool
 
 
 # ---------- Apartamentos e membros ----------
