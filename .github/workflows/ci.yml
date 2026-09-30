@@ -4,6 +4,7 @@ on:
   push:
     branches: [main, hml, develop]
   pull_request:
+  workflow_dispatch:  # permite rodar à mão (aba Actions ou gh workflow run)
 
 jobs:
   api:
