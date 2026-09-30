@@ -80,6 +80,10 @@ Por isso o banheiro fica ligado ao fim de semana: as duas regras têm a mesma or
 ## Decisões de segurança
 
 - **Anonimato por construção**: a tabela `feedback` não tem coluna de autor nem horário de criação. O id é um UUID aleatório e os apontamentos são publicados em lote no horário do apartamento (20h por padrão), para ninguém deduzir o autor pela hora. A resposta da API é idêntica para todos, inclusive para quem escreveu.
+  - O envio de apontamento não entra no log de acesso do nginx nem do uvicorn (IP + horário entregariam o autor).
+  - Só existe em apartamentos com 3 moradores ou mais: com 2, quem é apontado sabe quem escreveu.
+  - Limite de 5 por pessoa por dia, contado só em memória (nunca no banco nem em log).
+  - O que isso **não** cobre: quem administra o servidor com acesso ao Postgres ainda consegue estimar a ordem das escritas (colunas internas como `xmin`) e, com esforço, cruzar com outras ações. O anonimato vale entre moradores; quem opera o servidor precisa ser de confiança.
 - **Sessão em cookie `HttpOnly` + `SameSite=Lax`**: JavaScript não lê o token (reduz o impacto de XSS) e o cookie não vai em POSTs vindos de outros sites (CSRF). Em produção, use HTTPS e `COOKIE_SECURE=true`.
 - **Isolamento entre apartamentos**: todo acesso passa por `current_membership`, que confere se você é membro ativo do apartamento da URL. Quem não é recebe 404, e não 403, para não confirmar que o apartamento existe.
 - **Código de convite**: 8 caracteres de um alfabeto de 31 (~850 bilhões de combinações), com limite de 10 tentativas a cada 15 minutos por usuário.

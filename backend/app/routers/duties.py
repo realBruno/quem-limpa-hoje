@@ -18,7 +18,7 @@ from ..models import (
 )
 from ..scheduling import Duty, compute_schedule, get_duty
 from ..schemas import CheckIn, DutyDetailOut, DutyItemOut, DutyOut, OverrideIn, TodayOut
-from ..views import active_member, bad_request, duty_out, get_rule, member_names
+from ..views import active_count, active_member, bad_request, duty_out, get_rule, member_names
 from .feedback import about_id, feedback_out
 
 router = APIRouter(prefix="/api/apartments/{apartment_id}", tags=["escala"])
@@ -26,6 +26,8 @@ router = APIRouter(prefix="/api/apartments/{apartment_id}", tags=["escala"])
 MAX_RANGE_DAYS = 62
 CHECK_GRACE_DAYS = 2  # pode marcar itens até 2 dias depois do fim
 FEEDBACK_WINDOW_DAYS = 7  # pode apontar algo até 7 dias depois
+# Com 2 moradores, quem é apontado sabe quem escreveu: o anonimato não existe
+MIN_MEMBERS_FOR_FEEDBACK = 3
 
 
 def can_check(duty: Duty, me: Membership, today: date) -> bool:
@@ -36,9 +38,10 @@ def can_check(duty: Duty, me: Membership, today: date) -> bool:
     )
 
 
-def can_give_feedback(duty: Duty, me: Membership, today: date) -> bool:
+def can_give_feedback(duty: Duty, me: Membership, today: date, members: int) -> bool:
     return (
-        duty.membership_id is not None
+        members >= MIN_MEMBERS_FOR_FEEDBACK
+        and duty.membership_id is not None
         and duty.membership_id != me.id
         and not duty.cancelled
         and duty.date <= today <= duty.end_date + timedelta(days=FEEDBACK_WINDOW_DAYS)
@@ -155,7 +158,7 @@ def duty_detail(
         duty=duty_out(duty, names, me),
         items=items,
         can_check=can_check(duty, me, today),
-        can_give_feedback=can_give_feedback(duty, me, today),
+        can_give_feedback=can_give_feedback(duty, me, today, active_count(db, me.apartment_id)),
         feedback=[feedback_out(db, f, names) for f in fbs],
     )
 
