@@ -15,12 +15,14 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .. import clock
+from ..config import get_settings
 from ..db import get_db
 from ..deps import admin_membership, apartment_today, current_membership
 from ..models import Apartment, ChecklistItem, Feedback, Membership, Role, ScheduleRule
 from ..scheduling import get_duty
 from ..schemas import FeedbackCreated, FeedbackIn, FeedbackOut, HideIn, ReplyIn
-from ..views import bad_request, get_rule, member_names, person
+from ..ratelimit import limiter
+from ..views import active_count, bad_request, get_rule, member_names, person
 
 router = APIRouter(prefix="/api/apartments/{apartment_id}/feedback", tags=["apontamentos"])
 
@@ -67,19 +69,30 @@ def create_feedback(
     data: FeedbackIn, me: Membership = Depends(current_membership), db: Session = Depends(get_db)
 ):
     # Import local para evitar import circular com duties
-    from .duties import can_give_feedback
+    from .duties import MIN_MEMBERS_FOR_FEEDBACK, can_give_feedback
 
     apt = me.apartment
+    members = active_count(db, apt.id)
+    if members < MIN_MEMBERS_FOR_FEEDBACK:
+        raise bad_request(
+            f"Apontamentos anônimos só existem com {MIN_MEMBERS_FOR_FEEDBACK} moradores ou mais: "
+            "com menos, daria para saber quem escreveu."
+        )
     rule = get_rule(db, apt.id, data.rule_id)
     duty = get_duty(db, rule, data.date)
     if duty is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Não há limpeza dessa regra nessa data.")
-    if not can_give_feedback(duty, me, apartment_today(apt)):
+    if not can_give_feedback(duty, me, apartment_today(apt), members):
         raise bad_request("Dá para apontar algo só sobre limpezas de outras pessoas, da última semana.")
     if data.item_id is not None:
         item = db.get(ChecklistItem, data.item_id)
         if item is None or item.template_id != rule.template_id:
             raise bad_request("Item inválido.")
+    # Limite contra enxurrada de apontamentos. Fica só em memória (nunca no banco
+    # nem em log) e some sozinho: não serve para descobrir quem escreveu depois.
+    s = get_settings()
+    if not limiter.hit(f"feedback:{me.id}", s.feedback_per_day, 24 * 3600):
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Você já fez muitos apontamentos hoje.")
     publish_at = next_publish_time(apt)
     db.add(
         Feedback(
