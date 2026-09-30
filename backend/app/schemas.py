@@ -52,7 +52,6 @@ class VerifyIn(BaseModel):
 
 
 class UserOut(ORM):
-    id: int
     name: str
     email: str
     email_verified: bool
@@ -88,8 +87,7 @@ class JoinIn(BaseModel):
 
 
 class MemberOut(BaseModel):
-    id: int  # membership id
-    user_id: int
+    id: int  # membership id (só vale dentro do apartamento)
     name: str
     role: Role
     covered_for_others: int = 0
@@ -97,14 +95,14 @@ class MemberOut(BaseModel):
 
 
 class ApartmentSummary(BaseModel):
-    id: int
+    id: str  # public_id
     name: str
     role: Role
     members: int
 
 
 class ApartmentOut(BaseModel):
-    id: int
+    id: str  # public_id
     name: str
     timezone: str
     feedback_publish_hour: int
