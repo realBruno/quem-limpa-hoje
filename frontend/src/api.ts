@@ -6,18 +6,17 @@ export type RotationUnit = 'week' | 'occurrence'
 export type SwapKind = 'swap' | 'cover'
 export type SwapStatus = 'pending' | 'accepted' | 'declined' | 'cancelled'
 
-export interface User { id: number; name: string; email: string; email_verified: boolean }
+export interface User { name: string; email: string; email_verified: boolean }
 export interface Member {
   id: number
-  user_id: number
   name: string
   role: Role
   covered_for_others: number
   was_covered: number
 }
-export interface ApartmentSummary { id: number; name: string; role: Role; members: number }
+export interface ApartmentSummary { id: string; name: string; role: Role; members: number }
 export interface Apartment {
-  id: number
+  id: string
   name: string
   timezone: string
   feedback_publish_hour: number

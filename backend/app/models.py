@@ -7,6 +7,7 @@ Uma "ocorrência" (dia de limpeza) é identificada por (rule_id, data).
 """
 
 import enum
+import secrets
 import uuid
 import datetime as dt
 from datetime import datetime
@@ -84,10 +85,17 @@ class User(Base):
         return self.email_verified_at is not None
 
 
+def new_public_id() -> str:
+    """Id público aleatório (12 caracteres, 72 bits): não dá para adivinhar nem contar."""
+    return secrets.token_urlsafe(9)
+
+
 class Apartment(Base):
     __tablename__ = "apartments"
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    # O que aparece na URL e na API. O id numérico fica só dentro do banco.
+    public_id: Mapped[str] = mapped_column(String(16), unique=True, index=True, default=new_public_id)
     name: Mapped[str] = mapped_column(String(80))
     invite_code: Mapped[str] = mapped_column(String(9), unique=True, index=True)
     timezone: Mapped[str] = mapped_column(String(64), default="America/Bahia")

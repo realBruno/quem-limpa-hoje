@@ -85,6 +85,22 @@ def test_outsider_cannot_see_apartment(republica, make_user):
         assert intruso.get(base + path).status_code == 404, path
 
 
+def test_apartment_ids_are_random_and_user_ids_are_hidden(republica, make_user):
+    import re
+
+    apt = republica["apt"]
+    assert re.fullmatch(r"[A-Za-z0-9_-]{12}", apt["id"])
+    outro = make_user("Outro").post("/api/apartments", json={"name": "Apto 101"}).json()
+    assert outro["id"] != apt["id"]
+    # O id numérico interno não abre nada, nem para quem é membro
+    aline = republica["people"]["Aline"]
+    assert aline.get("/api/apartments/1").status_code == 404
+    assert aline.get(f"/api/apartments/{apt['id']}").status_code == 200
+    # Ninguém vê o id de usuário de ninguém
+    assert "id" not in aline.get("/api/auth/me").json()
+    assert all("user_id" not in m for m in aline.get(f"/api/apartments/{apt['id']}").json()["members"])
+
+
 def test_only_admin_sees_invite_code_and_edits(republica):
     base, p = republica["base"], republica["people"]
     assert p["Aline"].get(base).json()["invite_code"]

@@ -416,7 +416,7 @@ function Rules({ apt, templates }: { apt: Apartment; templates: Template[] }) {
 
 // ---------- Checklists ----------
 
-function TemplateEditor({ aptId, t, onClose }: { aptId: number; t: Template | null; onClose: () => void }) {
+function TemplateEditor({ aptId, t, onClose }: { aptId: string; t: Template | null; onClose: () => void }) {
   const toast = useToast()
   const invalidate = useInvalidate()
   const [name, setName] = useState(t?.name ?? '')

@@ -49,7 +49,6 @@ def _members(db: Session, apartment_id: int) -> list[MemberOut]:
     return [
         MemberOut(
             id=m.id,
-            user_id=m.user_id,
             name=name,
             role=m.role,
             covered_for_others=sum(1 for _, by in covers if by == m.id),
@@ -62,7 +61,7 @@ def _members(db: Session, apartment_id: int) -> list[MemberOut]:
 def _apartment_out(db: Session, apt: Apartment, me: Membership) -> ApartmentOut:
     members = _members(db, apt.id)
     return ApartmentOut(
-        id=apt.id,
+        id=apt.public_id,
         name=apt.name,
         timezone=apt.timezone,
         feedback_publish_hour=apt.feedback_publish_hour,
@@ -88,7 +87,7 @@ def list_apartments(user: User = Depends(current_user), db: Session = Depends(ge
         .where(Membership.user_id == user.id, Membership.active.is_(True))
         .order_by(Apartment.name)
     ).all()
-    return [ApartmentSummary(id=a.id, name=a.name, role=role, members=n) for a, role, n in rows]
+    return [ApartmentSummary(id=a.public_id, name=a.name, role=role, members=n) for a, role, n in rows]
 
 
 @router.post("", response_model=ApartmentOut, status_code=status.HTTP_201_CREATED)
@@ -137,7 +136,7 @@ def join_apartment(data: JoinIn, user: User = Depends(current_user), db: Session
     n = db.scalar(
         select(func.count()).where(Membership.apartment_id == apt.id, Membership.active.is_(True))
     )
-    return ApartmentSummary(id=apt.id, name=apt.name, role=m.role, members=n)
+    return ApartmentSummary(id=apt.public_id, name=apt.name, role=m.role, members=n)
 
 
 @router.get("/{apartment_id}", response_model=ApartmentOut)

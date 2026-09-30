@@ -21,7 +21,7 @@ def current_user(request: Request, db: Session = Depends(get_db)) -> User:
 
 
 def current_membership(
-    apartment_id: int = Path(...),
+    apartment_id: str = Path(..., max_length=32),
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
 ) -> Membership:
@@ -30,8 +30,10 @@ def current_membership(
     Responde 404 (e não 403) para não revelar se um apartamento existe.
     """
     m = db.scalar(
-        select(Membership).where(
-            Membership.apartment_id == apartment_id,
+        select(Membership)
+        .join(Apartment, Apartment.id == Membership.apartment_id)
+        .where(
+            Apartment.public_id == apartment_id,
             Membership.user_id == user.id,
             Membership.active.is_(True),
         )
