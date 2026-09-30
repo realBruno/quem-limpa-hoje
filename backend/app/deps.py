@@ -13,9 +13,9 @@ from .security import decode_token
 
 def current_user(request: Request, db: Session = Depends(get_db)) -> User:
     token = request.cookies.get(get_settings().cookie_name)
-    user_id = decode_token(token) if token else None
-    user = db.get(User, user_id) if user_id else None
-    if user is None:
+    claims = decode_token(token) if token else None
+    user = db.get(User, claims[0]) if claims else None
+    if user is None or user.session_version != claims[1]:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Faça login para continuar.")
     return user
 
