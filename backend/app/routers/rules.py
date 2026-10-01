@@ -63,7 +63,7 @@ def _validate(db: Session, apartment_id: int, mode: RuleMode, template_id: int |
             if len(wds) != len(set(wds)):
                 raise bad_request("Duas pessoas no mesmo dia da semana.")
     if mode == RuleMode.rotation and days is not None and not days:
-        raise bad_request("Escolha pelo menos um dia da semana para o rodízio.")
+        raise bad_request("Escolha pelo menos um dia da semana para o revezamento.")
 
 
 @router.get("", response_model=list[RuleOut])
