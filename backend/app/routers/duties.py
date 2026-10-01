@@ -39,9 +39,9 @@ def can_check(duty: Duty, me: Membership, today: date) -> bool:
     )
 
 
-def can_give_feedback(duty: Duty, me: Membership, today: date, members: int) -> bool:
+def can_give_feedback(duty: Duty, me: Membership, today: date, members: int, anonymous: bool = True) -> bool:
     return (
-        members >= MIN_MEMBERS_FOR_FEEDBACK
+        (members >= MIN_MEMBERS_FOR_FEEDBACK or not anonymous)
         and duty.membership_id is not None
         and duty.membership_id != me.id
         and not duty.cancelled
@@ -181,7 +181,9 @@ def duty_detail(
         duty=duty_out(duty, names, me),
         items=items,
         can_check=can_check(duty, me, today),
-        can_give_feedback=can_give_feedback(duty, me, today, active_count(db, me.apartment_id)),
+        can_give_feedback=can_give_feedback(
+            duty, me, today, active_count(db, me.apartment_id), me.apartment.feedback_anonymous
+        ),
         feedback=[feedback_out(db, f, names) for f in fbs],
         move_options=_options_with_undo(db, duty, me, today),
     )

@@ -32,8 +32,9 @@ export default function FeedbackPage() {
       <div className="stack">
         <h1>Apontamentos</h1>
         <p className="muted">
-          Algo ficou por fazer numa limpeza? Aponte sem se identificar. Os apontamentos saem juntos, todo dia às{' '}
-          {apt.data.feedback_publish_hour}h, e quem estava na vez pode responder.
+          {apt.data.feedback_anonymous
+            ? `Algo ficou por fazer numa limpeza? Aponte sem se identificar. Os apontamentos saem juntos, todo dia às ${apt.data.feedback_publish_hour}h, e quem estava na vez pode responder.`
+            : 'Algo ficou por fazer numa limpeza? Aponte com o seu nome: o apontamento aparece na hora, e quem estava na vez pode responder.'}
         </p>
       </div>
 

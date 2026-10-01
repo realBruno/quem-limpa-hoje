@@ -24,6 +24,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     Uuid,
+    true,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -101,6 +102,8 @@ class Apartment(Base):
     timezone: Mapped[str] = mapped_column(String(64), default="America/Sao_Paulo")
     # Hora local em que os apontamentos anônimos do dia são publicados em lote
     feedback_publish_hour: Mapped[int] = mapped_column(Integer, default=20)
+    # Apontamentos anônimos (padrão) ou com o nome de quem escreveu
+    feedback_anonymous: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
     memberships: Mapped[list["Membership"]] = relationship(back_populates="apartment")
@@ -273,11 +276,15 @@ class SwapRequest(Base):
 
 
 class Feedback(Base):
-    """Apontamento anônimo sobre um dia de limpeza.
+    """Apontamento sobre um dia de limpeza.
 
-    Anonimato por construção: NÃO há coluna de autor e NÃO guardamos o horário
-    de criação, só quando será publicado (em lote, no horário do apartamento).
-    O id é UUID aleatório para que a ordem de criação também não vaze.
+    Anônimo (padrão do apartamento): author_id fica NULO, sem exceção, e NÃO
+    guardamos o horário de criação, só quando será publicado (em lote, no
+    horário do apartamento). O id é UUID aleatório para que a ordem de criação
+    também não vaze. Como o autor nunca é gravado, um apontamento anônimo
+    continua anônimo mesmo que o apartamento passe a usar apontamentos com nome.
+
+    Com nome (se o apartamento escolher): author_id = quem escreveu, publicado na hora.
     """
 
     __tablename__ = "feedback"
@@ -290,6 +297,8 @@ class Feedback(Base):
     # Quem estava na vez quando o apontamento foi feito (NÃO é o autor). Fica gravado
     # para uma troca ou ajuste posterior não passar o apontamento para outra pessoa.
     about_id: Mapped[int | None] = mapped_column(ForeignKey("memberships.id"), nullable=True)
+    # Só nos apartamentos com apontamentos com nome; nos anônimos, sempre NULO
+    author_id: Mapped[int | None] = mapped_column(ForeignKey("memberships.id"), nullable=True)
     text: Mapped[str] = mapped_column(Text)
     publish_at: Mapped[datetime] = mapped_column(DateTime, index=True)
     hidden: Mapped[bool] = mapped_column(Boolean, default=False)

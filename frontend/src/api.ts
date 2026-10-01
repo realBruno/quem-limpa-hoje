@@ -22,6 +22,7 @@ export interface Apartment {
   name: string
   timezone: string
   feedback_publish_hour: number
+  feedback_anonymous: boolean
   invite_code: string | null
   me: Member
   members: Member[]
@@ -64,6 +65,7 @@ export interface Feedback {
   reply: string | null
   hidden: boolean
   about: Person | null
+  author: Person | null
 }
 export interface DutyItem { id: number; text: string; checked: boolean; checked_by: string | null }
 export interface DutyDetail {

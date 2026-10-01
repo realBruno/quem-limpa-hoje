@@ -325,9 +325,46 @@ def test_stale_swap_is_rejected(republica):
 # ---------- Apontamentos anônimos ----------
 
 
-def test_feedback_table_has_no_author_or_creation_time():
+def test_feedback_table_has_no_creation_time():
     cols = {c["name"] for c in inspect(engine).get_columns("feedback")}
-    assert not cols & {"author_id", "membership_id", "user_id", "created_at"}
+    assert not cols & {"membership_id", "user_id", "created_at"}
+
+
+def test_anonymous_feedback_never_stores_the_author(republica):
+    from sqlalchemy import select
+
+    from app.db import SessionLocal
+    from app.models import Feedback
+
+    base, p = republica["base"], republica["people"]
+    rid = rule_id(p["Bob"], base, "Banheiro")
+    p["Bob"].post(f"{base}/feedback", json={"rule_id": rid, "date": "2026-09-30", "text": "Faltou o box"})
+    with SessionLocal() as db:
+        assert [f.author_id for f in db.scalars(select(Feedback))] == [None]
+
+
+def test_named_feedback(make_user):
+    ana, beto = make_user("Ana"), make_user("Beto")
+    apt = ana.post("/api/apartments", json={"name": "Casa", "feedback_anonymous": False}).json()
+    assert apt["feedback_anonymous"] is False
+    base = f"/api/apartments/{apt['id']}"
+    assert beto.post("/api/apartments/join", json={"code": apt["invite_code"]}).status_code == 200
+    rid = rule_id(ana, base, "Banheiro")
+    on_duty = ana.get(f"{base}/duties/{rid}/2026-09-30").json()["duty"]["assignee"]["name"]
+    writer = ana if on_duty == "Beto" else beto
+    # Com nome vale mesmo com 2 moradores, e aparece na hora, com o autor
+    assert writer.get(f"{base}/duties/{rid}/2026-09-30").json()["can_give_feedback"] is True
+    r = writer.post(f"{base}/feedback", json={"rule_id": rid, "date": "2026-09-30", "text": "Faltou o box"})
+    assert r.status_code == 201 and "nome" in r.json()["message"]
+    fb = ana.get(f"{base}/feedback").json()
+    assert len(fb) == 1 and fb[0]["author"]["name"] == writer.me["name"]
+
+    # Voltar para anônimo vale só para os próximos; o já feito continua com nome
+    assert ana.patch(base, json={"feedback_anonymous": True}).json()["feedback_anonymous"] is True
+    assert ana.get(f"{base}/feedback").json()[0]["author"]["name"] == writer.me["name"]
+    assert writer.get(f"{base}/duties/{rid}/2026-09-30").json()["can_give_feedback"] is False  # 2 moradores
+
+
 
 
 def test_anonymous_feedback_is_published_in_batch(republica):
@@ -356,7 +393,7 @@ def test_anonymous_feedback_is_published_in_batch(republica):
     fb = seen_by_lucas[0]
     assert fb["about"]["name"] == "Lucas"
     assert fb["item_text"] == "Limpar o espelho"
-    assert "author" not in str(fb).lower()
+    assert fb["author"] is None  # anônimo: ninguém, nem a API, sabe quem escreveu
 
     # Lucas vê o aviso e pode responder; outros não
     assert p["Lucas"].get(f"{base}/today").json()["new_feedback"] == 1

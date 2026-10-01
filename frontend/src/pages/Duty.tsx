@@ -26,7 +26,7 @@ export function FeedbackNote({ f, canReply, onChange }: { f: Feedback; canReply:
   return (
     <article className="note" style={f.hidden ? { opacity: 0.6 } : undefined}>
       <div className="row wrap" style={{ gap: 6 }}>
-        <span className="badge anon">Anônimo</span>
+        {f.author ? <span className="badge soft">Por {f.author.name}</span> : <span className="badge anon">Anônimo</span>}
         {f.item_text && <span className="badge soft">{f.item_text}</span>}
         {f.hidden && <span className="badge late">Escondido</span>}
       </div>
@@ -66,6 +66,7 @@ export function FeedbackNote({ f, canReply, onChange }: { f: Feedback; canReply:
 
 function FeedbackForm({ detail, onDone }: { detail: DutyDetail; onDone: () => void }) {
   const id = useAptId()
+  const anonymous = useApartment().data?.feedback_anonymous ?? true
   const toast = useToast()
   const [error, setError] = useState('')
   const send = useMutation({
@@ -91,8 +92,10 @@ function FeedbackForm({ detail, onDone }: { detail: DutyDetail; onDone: () => vo
     <form id="apontar" className="panel stack" onSubmit={submit}>
       <h2>Apontar algo</h2>
       <p className="muted small">
-        Ninguém fica sabendo quem escreveu, nem o admin. O apontamento aparece junto com os outros do dia, no horário
-        combinado do apartamento. Fale da tarefa, não da pessoa.
+        {anonymous
+          ? 'Anônimo: ninguém fica sabendo quem escreveu, nem o admin. O apontamento aparece junto com os outros do dia, no horário combinado do apartamento.'
+          : 'Com o seu nome: neste apartamento, os apontamentos mostram quem escreveu e aparecem na hora.'}{' '}
+        Fale da tarefa, não da pessoa.
       </p>
       <label className="field">
         Sobre qual item?
@@ -106,7 +109,7 @@ function FeedbackForm({ detail, onDone }: { detail: DutyDetail; onDone: () => vo
         <textarea className="input" name="text" required minLength={3} maxLength={500} placeholder="O box ficou com sabão nas paredes" />
       </label>
       {error && <p className="error-text">{error}</p>}
-      <button className="btn primary" disabled={send.isPending}>Enviar anonimamente</button>
+      <button className="btn primary" disabled={send.isPending}>{anonymous ? 'Enviar anonimamente' : 'Enviar com meu nome'}</button>
     </form>
   )
 }
@@ -217,7 +220,7 @@ export default function DutyPage() {
       )}
 
       {can_give_feedback && <FeedbackForm detail={q.data} onDone={refresh} />}
-      {!duty.is_mine && duty.date <= today && apt.data.members.length < 3 && (
+      {!duty.is_mine && duty.date <= today && apt.data.feedback_anonymous && apt.data.members.length < 3 && (
         <p className="hint">Apontamentos anônimos só existem com 3 moradores ou mais: com menos, daria para saber quem escreveu.</p>
       )}
 

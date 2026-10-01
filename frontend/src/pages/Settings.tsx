@@ -735,6 +735,7 @@ function Checklists({ apt, templates }: { apt: Apartment; templates: Template[] 
 
 function ApartmentSettings({ apt }: { apt: Apartment }) {
   const save = useAction((b) => api.patch(`/apartments/${apt.id}`, b), 'Apartamento atualizado')
+  const [anonymous, setAnonymous] = useState(apt.feedback_anonymous)
   if (apt.me.role !== 'admin') return null
   return (
     <form
@@ -742,7 +743,7 @@ function ApartmentSettings({ apt }: { apt: Apartment }) {
       onSubmit={(e) => {
         e.preventDefault()
         const f = new FormData(e.currentTarget)
-        save.mutate({ name: f.get('name'), feedback_publish_hour: Number(f.get('hour')) })
+        save.mutate({ name: f.get('name'), feedback_anonymous: anonymous, ...(anonymous ? { feedback_publish_hour: Number(f.get('hour')) } : {}) })
       }}
     >
       <h2>Apartamento</h2>
@@ -750,13 +751,28 @@ function ApartmentSettings({ apt }: { apt: Apartment }) {
         Nome
         <input className="input" name="name" required maxLength={80} defaultValue={apt.name} />
       </label>
-      <label className="field">
-        Horário de publicar os apontamentos
-        <select className="input" name="hour" defaultValue={apt.feedback_publish_hour}>
-          {Array.from({ length: 24 }, (_, h) => <option key={h} value={h}>{h}h</option>)}
-        </select>
-        <span className="hint">Os apontamentos do dia saem todos juntos nesse horário, para ninguém deduzir quem escreveu pela hora.</span>
-      </label>
+      <div className="stack" style={{ gap: 6 }}>
+        <span style={{ fontWeight: 600, fontSize: '0.92rem' }}>Apontamentos</span>
+        <div className="segmented" role="group" aria-label="Tipo de apontamento">
+          <button type="button" aria-pressed={anonymous} onClick={() => setAnonymous(true)}>Anônimos</button>
+          <button type="button" aria-pressed={!anonymous} onClick={() => setAnonymous(false)}>Com nome</button>
+        </div>
+        <span className="hint">
+          {anonymous
+            ? 'Ninguém sabe quem escreveu, nem o admin. Só vale com 3 moradores ou mais.'
+            : 'Os apontamentos mostram quem escreveu e aparecem na hora.'}
+          {anonymous !== apt.feedback_anonymous && ' A mudança vale para os próximos apontamentos: os já feitos continuam como foram.'}
+        </span>
+      </div>
+      {anonymous && (
+        <label className="field">
+          Horário de publicar os apontamentos
+          <select className="input" name="hour" defaultValue={apt.feedback_publish_hour}>
+            {Array.from({ length: 24 }, (_, h) => <option key={h} value={h}>{h}h</option>)}
+          </select>
+          <span className="hint">Os apontamentos do dia saem todos juntos nesse horário, para ninguém deduzir quem escreveu pela hora.</span>
+        </label>
+      )}
       <button className="btn" disabled={save.isPending}>Salvar</button>
     </form>
   )
