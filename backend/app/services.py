@@ -133,10 +133,19 @@ def set_current_person(
 
 
 def _migrate_future(db: Session, old_id: int, new_id: int, today: date) -> None:
+    # Dia que veio de uma data já passada (mudança de dia no meio da semana):
+    # continua na versão antiga, junto com a data original
+    stay = list(
+        db.scalars(
+            select(DutyOverride.moved_to).where(
+                DutyOverride.rule_id == old_id, DutyOverride.date < today, DutyOverride.moved_to >= today
+            )
+        )
+    )
     for model in (DutyOverride, DutyCheck, Feedback):
         db.execute(
             update(model)
-            .where(model.rule_id == old_id, model.date >= today)
+            .where(model.rule_id == old_id, model.date >= today, model.date.notin_(stay))
             .values(rule_id=new_id)
         )
     db.execute(

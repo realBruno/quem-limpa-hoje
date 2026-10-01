@@ -200,7 +200,8 @@ class RuleSlot(Base):
 
 
 class DutyOverride(Base):
-    """Exceção à regra numa data: outra pessoa assume, ou o dia é cancelado."""
+    """Exceção à regra numa data: outra pessoa assume, o dia é cancelado, ou a
+    limpeza muda de dia só naquela semana (moved_to)."""
 
     __tablename__ = "duty_overrides"
     __table_args__ = (UniqueConstraint("rule_id", "date"),)
@@ -210,6 +211,8 @@ class DutyOverride(Base):
     date: Mapped[dt.date] = mapped_column(Date)
     membership_id: Mapped[int | None] = mapped_column(ForeignKey("memberships.id"), nullable=True)
     cancelled: Mapped[bool] = mapped_column(Boolean, default=False)
+    # A ocorrência desta data acontece em outro dia (da mesma semana), com a mesma pessoa
+    moved_to: Mapped[dt.date | None] = mapped_column(Date, nullable=True, index=True)
     swap_id: Mapped[int | None] = mapped_column(ForeignKey("swap_requests.id"), nullable=True)
     note: Mapped[str | None] = mapped_column(String(280), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)

@@ -1,9 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeftRight, Check, EyeOff } from 'lucide-react'
+import { ArrowLeftRight, CalendarClock, Check, EyeOff } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api, type DutyDetail, type Feedback } from '../api'
-import { dutyWhen } from '../dates'
+import { dutyWhen, shortDay } from '../dates'
 import { useApartment, useAptId, useBase } from '../hooks'
 import { Avatar, DutyStatus, ErrorBox, Loading, ProgressBar, useToast } from '../ui'
 
@@ -164,6 +164,12 @@ export default function DutyPage() {
               <p className="muted small">no lugar de {duty.original_assignee.name}</p>
             )}
             {duty.note && <p className="muted small">{duty.note}</p>}
+            {duty.moved_from && <p className="muted small">Mudado de {shortDay(duty.moved_from)}, só nesta semana</p>}
+            {duty.moved_to && (
+              <p className="small">
+                Nesta semana a limpeza é <Link to={`${base}/dia/${duty.rule_id}/${duty.moved_to}`}>{shortDay(duty.moved_to)}</Link>
+              </p>
+            )}
           </div>
           {duty.is_mine && duty.date >= today && !duty.cancelled && (
             <Link to={`${base}/trocas/nova?rule=${duty.rule_id}&date=${duty.date}`} className="btn sm">
@@ -172,6 +178,10 @@ export default function DutyPage() {
           )}
         </div>
       </header>
+
+      {q.data.move_options.length > 0 && (
+        <MoveDay ruleId={duty.rule_id} date={duty.date} options={q.data.move_options} movedFrom={duty.moved_from} />
+      )}
 
       <section className="stack">
         <div className="section-title">
@@ -213,6 +223,38 @@ export default function DutyPage() {
 
       {isAdmin && duty.end_date >= today && <AdminOverride ruleId={duty.rule_id} date={duty.date} reassigned={duty.reassigned || duty.cancelled} onDone={refresh} />}
     </div>
+  )
+}
+
+function MoveDay({ ruleId, date, options, movedFrom }: { ruleId: number; date: string; options: string[]; movedFrom: string | null }) {
+  const id = useAptId()
+  const base = useBase()
+  const toast = useToast()
+  const qc = useQueryClient()
+  const navigate = useNavigate()
+  const move = useMutation({
+    mutationFn: (to: string) => api.put(`/apartments/${id}/duties/${ruleId}/${date}/move`, { to }),
+    onSuccess: (_, to) => {
+      toast(to === movedFrom ? 'Voltou para o dia de sempre' : `Limpeza mudada para ${shortDay(to)}`)
+      qc.invalidateQueries({ queryKey: ['apt', id] })
+      navigate(`${base}/dia/${ruleId}/${to}`, { replace: true })
+    },
+    onError: (e) => toast(e.message, 'error'),
+  })
+  return (
+    <details className="panel">
+      <summary><CalendarClock size={16} aria-hidden style={{ verticalAlign: -3 }} /> {movedFrom ? 'Mudar de novo' : 'Não vai dar neste dia?'}</summary>
+      <div className="stack" style={{ marginTop: 12, gap: 8 }}>
+        <p className="hint">Muda só nesta semana, para um dia em que ninguém tem essa limpeza. Na semana que vem, volta ao normal.</p>
+        <div className="chips">
+          {options.map((o) => (
+            <button key={o} type="button" className="chip" disabled={move.isPending} onClick={() => move.mutate(o)}>
+              {o === movedFrom ? `Voltar para ${shortDay(o)}` : shortDay(o)}
+            </button>
+          ))}
+        </div>
+      </div>
+    </details>
   )
 }
 

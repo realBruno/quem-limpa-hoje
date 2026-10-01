@@ -40,6 +40,8 @@ export interface Duty {
   checked: number
   total: number
   is_mine: boolean
+  moved_to: string | null
+  moved_from: string | null
 }
 export interface TodayView {
   today: string
@@ -68,6 +70,7 @@ export interface DutyDetail {
   can_check: boolean
   can_give_feedback: boolean
   feedback: Feedback[]
+  move_options: string[]
 }
 export interface Template { id: number; name: string; items: { id: number; text: string }[] }
 export interface Slot { membership_id: number; name: string; weekday: number | null }

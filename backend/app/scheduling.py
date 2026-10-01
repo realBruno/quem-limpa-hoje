@@ -7,7 +7,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from .models import (
@@ -96,6 +96,10 @@ class Duty:
     override_note: str | None
     checked: int
     total: int
+    # Mudança de dia só naquela semana: a ocorrência original aparece cancelada,
+    # com moved_to; a nova tem moved_from apontando para a data original
+    moved_to: date | None = None
+    moved_from: date | None = None
 
     @property
     def end_date(self) -> date:
@@ -125,16 +129,33 @@ def compute_schedule(db: Session, apartment_id: int, start: date, end: date) -> 
         return []
     rule_ids = [r.id for r in rules]
 
-    overrides = {
-        (o.rule_id, o.date): o
-        for o in db.scalars(
-            select(DutyOverride).where(
-                DutyOverride.rule_id.in_(rule_ids),
-                DutyOverride.date >= start,
-                DutyOverride.date <= end,
+    # Inclui as mudanças de dia que caem no período, mesmo vindas de fora dele
+    found = list(
+        db.scalars(
+            select(DutyOverride)
+            .join(ScheduleRule, ScheduleRule.id == DutyOverride.rule_id)
+            .where(
+                ScheduleRule.apartment_id == apartment_id,
+                or_(
+                    and_(DutyOverride.date >= start, DutyOverride.date <= end),
+                    and_(DutyOverride.moved_to >= start, DutyOverride.moved_to <= end),
+                ),
             )
         )
-    }
+    )
+    overrides = {(o.rule_id, o.date): o for o in found}
+    moves = [o for o in found if o.moved_to is not None and start <= o.moved_to <= end]
+    rules_by_id = {r.id: r for r in rules}
+    missing = {o.rule_id for o in moves} - rules_by_id.keys()
+    if missing:
+        # A regra pode ter virado outra versão entre a data original e a nova
+        for r in db.scalars(
+            select(ScheduleRule)
+            .where(ScheduleRule.id.in_(missing))
+            .options(selectinload(ScheduleRule.slots), selectinload(ScheduleRule.template))
+        ):
+            rules_by_id[r.id] = r
+    rule_ids = list(rules_by_id)
     checks = {
         (rid, d): n
         for rid, d, n in db.execute(
@@ -154,47 +175,89 @@ def compute_schedule(db: Session, apartment_id: int, start: date, end: date) -> 
         for tid, n in db.execute(
             select(ChecklistItem.template_id, func.count())
             .where(
-                ChecklistItem.template_id.in_({r.template_id for r in rules}),
+                ChecklistItem.template_id.in_({r.template_id for r in rules_by_id.values()}),
                 ChecklistItem.active.is_(True),
             )
             .group_by(ChecklistItem.template_id)
         )
     }
 
+    def make(rule: ScheduleRule, d: date, original: int | None, ov: DutyOverride | None, **extra) -> Duty:
+        assigned, cancelled, note = original, False, None
+        if ov is not None:
+            cancelled = ov.cancelled or ov.moved_to is not None
+            note = ov.note
+            if ov.membership_id is not None:
+                assigned = ov.membership_id
+        return Duty(
+            rule=rule,
+            date=d,
+            membership_id=assigned,
+            original_membership_id=original,
+            cancelled=cancelled,
+            override_note=note,
+            checked=checks.get((rule.id, d), 0),
+            total=totals.get(rule.template_id, 0),
+            moved_to=ov.moved_to if ov is not None else None,
+            **extra,
+        )
+
     duties: list[Duty] = []
     for rule in rules:
         for d in occurrence_dates(rule, start, end):
-            original = base_assignee(rule, d)
-            ov = overrides.get((rule.id, d))
-            assigned = original
-            cancelled = False
-            note = None
-            if ov is not None:
-                cancelled = ov.cancelled
-                note = ov.note
-                if ov.membership_id is not None:
-                    assigned = ov.membership_id
-            duties.append(
-                Duty(
-                    rule=rule,
-                    date=d,
-                    membership_id=assigned,
-                    original_membership_id=original,
-                    cancelled=cancelled,
-                    override_note=note,
-                    checked=checks.get((rule.id, d), 0),
-                    total=totals.get(rule.template_id, 0),
-                )
-            )
+            duties.append(make(rule, d, base_assignee(rule, d), overrides.get((rule.id, d))))
+
+    # Ocorrências mudadas de dia: mesma pessoa no dia novo
+    taken = {(x.rule.id, x.date) for x in duties}
+    for mv in moves:
+        rule = rules_by_id[mv.rule_id]
+        if (rule.id, mv.moved_to) in taken:  # a regra passou a ter ocorrência nesse dia
+            continue
+        original = base_assignee(rule, mv.date)
+        who = mv.membership_id if mv.membership_id is not None else original
+        here = overrides.get((rule.id, mv.moved_to))  # troca feita já no dia novo
+        duty = make(rule, mv.moved_to, who, here, moved_from=mv.date)
+        duty.original_membership_id = original
+        duties.append(duty)
+
     duties.sort(key=lambda x: (x.date, x.rule.name))
     return duties
 
 
 def get_duty(db: Session, rule: ScheduleRule, d: date) -> Duty | None:
     """Uma ocorrência específica, ou None se a regra não gera nada nessa data."""
-    if not rule_active_on(rule, d) or d.weekday() not in rule_weekdays(rule):
+    regular = rule_active_on(rule, d) and d.weekday() in rule_weekdays(rule)
+    if not regular and not db.scalar(
+        select(DutyOverride.id).where(DutyOverride.rule_id == rule.id, DutyOverride.moved_to == d)
+    ):
         return None
     for duty in compute_schedule(db, rule.apartment_id, d, d):
-        if duty.rule.id == rule.id:
+        if duty.rule.id == rule.id and duty.date == d:
             return duty
     return None
+
+
+def move_options(db: Session, duty: Duty, today: date) -> list[date]:
+    """Dias livres da mesma semana para onde a ocorrência pode mudar.
+
+    Livre = nenhuma outra ocorrência da mesma regra ocupando o dia (considerando
+    a duração, ex.: fim de semana = 2 dias). Só de hoje em diante.
+    """
+    origin = duty.moved_from or duty.date
+    monday = monday_of(origin)
+    span = max(duty.rule.duration_days, 1)
+    window = compute_schedule(db, duty.rule.apartment_id, monday - timedelta(days=7), monday + timedelta(days=13))
+    busy: set[date] = set()
+    for other in window:
+        if other.rule.id != duty.rule.id or other.cancelled or other.date in (duty.date, origin):
+            continue
+        busy.update(other.date + timedelta(days=i) for i in range(max(other.rule.duration_days, 1)))
+    options = []
+    for i in range(7):
+        d = monday + timedelta(days=i)
+        if d < today or d == origin or d == duty.date:
+            continue
+        if any(d + timedelta(days=k) in busy for k in range(span)):
+            continue
+        options.append(d)
+    return options
