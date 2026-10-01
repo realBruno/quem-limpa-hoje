@@ -1,5 +1,17 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowDown, ArrowUp, Copy, Plane, Plus, RefreshCw, Trash2, X } from 'lucide-react'
+import {
+  DndContext,
+  KeyboardSensor,
+  PointerSensor,
+  closestCenter,
+  useSensor,
+  useSensors,
+  type Announcements,
+  type DragEndEvent,
+} from '@dnd-kit/core'
+import { SortableContext, arrayMove, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable'
+import { CSS } from '@dnd-kit/utilities'
+import { ArrowDown, ArrowUp, Copy, GripVertical, Plane, Plus, RefreshCw, Trash2, X } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api, type Apartment, type Duty, type Member, type Rule, type RuleMode, type Template } from '../api'
@@ -316,6 +328,81 @@ function draftFrom(r: Rule | null, templates: Template[], mode: RuleMode): Draft
   }
 }
 
+// ---------- Ordem do revezamento (arrastar) ----------
+
+type Slot = Draft['slots'][number]
+
+const dragAnnouncements = (names: Map<number, string>): Announcements => {
+  const who = (id: string | number) => names.get(Number(id)) ?? 'Pessoa'
+  return {
+    onDragStart: ({ active }) => `${who(active.id)} selecionado. Use as setas para mover e Espaço para soltar.`,
+    onDragOver: ({ active, over }) => (over ? `${who(active.id)} agora está no lugar de ${who(over.id)}.` : `${who(active.id)} fora da lista.`),
+    onDragEnd: ({ active, over }) => (over ? `${who(active.id)} solto no lugar de ${who(over.id)}.` : `${who(active.id)} solto.`),
+    onDragCancel: ({ active }) => `Movimento cancelado. ${who(active.id)} voltou ao lugar.`,
+  }
+}
+
+function SortableOrder({ slots, names, onChange }: { slots: Slot[]; names: Map<number, string>; onChange: (slots: Slot[]) => void }) {
+  const sensors = useSensors(
+    // distance: um toque ou clique simples não vira arraste
+    useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  )
+  function onDragEnd({ active, over }: DragEndEvent) {
+    if (!over || active.id === over.id) return
+    const from = slots.findIndex((s) => s.membership_id === active.id)
+    const to = slots.findIndex((s) => s.membership_id === over.id)
+    onChange(arrayMove(slots, from, to))
+  }
+  if (slots.length === 0) return <div className="list"><p className="empty">Ninguém no revezamento ainda.</p></div>
+  return (
+    <DndContext
+      sensors={sensors}
+      collisionDetection={closestCenter}
+      onDragEnd={onDragEnd}
+      accessibility={{
+        announcements: dragAnnouncements(names),
+        screenReaderInstructions: { draggable: 'Para mover, aperte Espaço, use as setas e aperte Espaço de novo para soltar. Esc cancela.' },
+      }}
+    >
+      <SortableContext items={slots.map((s) => s.membership_id)} strategy={verticalListSortingStrategy}>
+        <div className="list">
+          {slots.map((s, i) => (
+            <SortableRow
+              key={s.membership_id}
+              id={s.membership_id}
+              name={names.get(s.membership_id) ?? 'Ex-morador'}
+              onUp={() => onChange(move(slots, i, -1))}
+              onDown={() => onChange(move(slots, i, 1))}
+              onRemove={() => onChange(slots.filter((x) => x !== s))}
+            />
+          ))}
+        </div>
+      </SortableContext>
+    </DndContext>
+  )
+}
+
+function SortableRow({ id, name, onUp, onDown, onRemove }: { id: number; name: string; onUp: () => void; onDown: () => void; onRemove: () => void }) {
+  const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({ id })
+  return (
+    <div
+      ref={setNodeRef}
+      className={`list-row ${isDragging ? 'dragging' : ''}`}
+      style={{ padding: '8px 12px', transform: CSS.Transform.toString(transform), transition }}
+    >
+      <button type="button" ref={setActivatorNodeRef} className="icon-btn drag-handle" aria-label={`Arrastar ${name}`} {...attributes} {...listeners}>
+        <GripVertical size={16} />
+      </button>
+      <Avatar name={name} id={id} size="sm" />
+      <span className="grow">{name}</span>
+      <button type="button" className="icon-btn" aria-label={`Subir ${name}`} onClick={onUp}><ArrowUp size={16} /></button>
+      <button type="button" className="icon-btn" aria-label={`Descer ${name}`} onClick={onDown}><ArrowDown size={16} /></button>
+      <button type="button" className="icon-btn" aria-label={`Tirar ${name} do revezamento`} onClick={onRemove}><X size={16} /></button>
+    </div>
+  )
+}
+
 function RuleEditor({ apt, rule, templates, rules, onClose }: { apt: Apartment; rule: Rule | null; templates: Template[]; rules: Rule[]; onClose: () => void }) {
   const toast = useToast()
   const ask = useConfirm()
@@ -422,19 +509,8 @@ function RuleEditor({ apt, rule, templates, rules, onClose }: { apt: Apartment; 
           </p>
           <div className="stack" style={{ gap: 8 }}>
             <span style={{ fontWeight: 600, fontSize: '0.92rem' }}>Ordem do revezamento</span>
-            <span className="hint">Depois do último, volta para o primeiro. Use as setas para mudar a ordem.</span>
-            <div className="list">
-              {d.slots.map((s, i) => (
-                <div key={s.membership_id} className="list-row" style={{ padding: '8px 12px' }}>
-                  <Avatar name={names.get(s.membership_id)} id={s.membership_id} size="sm" />
-                  <span className="grow">{names.get(s.membership_id) ?? 'Ex-morador'}</span>
-                  <button type="button" className="icon-btn" aria-label="Subir" onClick={() => set('slots', move(d.slots, i, -1))}><ArrowUp size={16} /></button>
-                  <button type="button" className="icon-btn" aria-label="Descer" onClick={() => set('slots', move(d.slots, i, 1))}><ArrowDown size={16} /></button>
-                  <button type="button" className="icon-btn" aria-label="Tirar do revezamento" onClick={() => set('slots', d.slots.filter((x) => x !== s))}><X size={16} /></button>
-                </div>
-              ))}
-              {d.slots.length === 0 && <p className="empty">Ninguém no revezamento ainda.</p>}
-            </div>
+            <span className="hint">Depois do último, volta para o primeiro. Segure e arraste pelo ⠿ (ou use as setas) para mudar a ordem.</span>
+            <SortableOrder slots={d.slots} names={names} onChange={(slots) => set('slots', slots)} />
           </div>
         </>
       ) : (
