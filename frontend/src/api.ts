@@ -23,6 +23,8 @@ export interface Apartment {
   timezone: string
   feedback_publish_hour: number
   feedback_anonymous: boolean
+  join_approval: boolean
+  locked: boolean
   invite_code: string | null
   me: Member
   members: Member[]
@@ -53,7 +55,11 @@ export interface TodayView {
   week: Duty[]
   pending_swaps_for_me: number
   new_feedback: number
+  pending_join_requests: number
 }
+export interface JoinResult { status: 'joined' | 'pending'; apartment_name: string; apartment: ApartmentSummary | null }
+export interface JoinRequest { id: number; name: string; email: string; created_at: string }
+export interface MyJoinRequest { id: number; apartment_name: string; created_at: string }
 export interface Feedback {
   id: string
   rule_id: number

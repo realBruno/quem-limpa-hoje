@@ -1,7 +1,7 @@
 from datetime import date, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .. import clock
@@ -13,6 +13,8 @@ from ..models import (
     DutyCheck,
     DutyOverride,
     Feedback,
+    JoinRequest,
+    JoinStatus,
     Membership,
     SwapRequest,
     SwapStatus,
@@ -138,6 +140,13 @@ def today_view(me: Membership = Depends(current_membership), db: Session = Depen
         )
     ).all()
     new_feedback = sum(1 for f in fb if about_id(db, f) == me.id)
+    join_requests = 0
+    if me.role == Role.admin:
+        join_requests = db.scalar(
+            select(func.count()).where(
+                JoinRequest.apartment_id == apt.id, JoinRequest.status == JoinStatus.pending
+            )
+        )
     return TodayOut(
         today=today,
         duties=[duty_out(d, names, me) for d in current],
@@ -145,6 +154,7 @@ def today_view(me: Membership = Depends(current_membership), db: Session = Depen
         week=[duty_out(d, names, me) for d in week],
         pending_swaps_for_me=pending,
         new_feedback=new_feedback,
+        pending_join_requests=join_requests,
     )
 
 

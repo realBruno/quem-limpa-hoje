@@ -4,6 +4,7 @@ Escala de limpeza para apartamentos compartilhados (repúblicas, residência est
 
 ## O que já funciona
 
+- **Aprovação de entrada e apartamento trancado**: o admin pode exigir aprovação para quem usa o código, e trancar o apartamento para ninguém entrar.
 - **Apartamentos com código de convite** (formato `K7QM-3XRT`). Uma pessoa pode estar em vários apartamentos. O admin pode gerar um código novo a qualquer momento, e o antigo deixa de valer. O código também muda sozinho sempre que alguém sai, é removido ou exclui a conta.
 - **Regras de escala flexíveis**, combinadas como o apartamento quiser:
   - *dia fixo por pessoa* (cada um escolhe o seu dia útil);

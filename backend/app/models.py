@@ -24,6 +24,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     Uuid,
+    false,
     true,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -104,9 +105,37 @@ class Apartment(Base):
     feedback_publish_hour: Mapped[int] = mapped_column(Integer, default=20)
     # Apontamentos anônimos (padrão) ou com o nome de quem escreveu
     feedback_anonymous: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+    # Quem usa o código vira um pedido que o admin aprova
+    join_approval: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    # Trancado: ninguém entra, nem com o código
+    locked: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
     memberships: Mapped[list["Membership"]] = relationship(back_populates="apartment")
+
+
+class JoinStatus(str, enum.Enum):
+    pending = "pending"
+    approved = "approved"
+    declined = "declined"
+    cancelled = "cancelled"
+
+
+class JoinRequest(Base):
+    """Pedido para entrar num apartamento que exige aprovação do admin."""
+
+    __tablename__ = "join_requests"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    apartment_id: Mapped[int] = mapped_column(ForeignKey("apartments.id"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    status: Mapped[JoinStatus] = mapped_column(_enum(JoinStatus), default=JoinStatus.pending)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    resolved_by_id: Mapped[int | None] = mapped_column(ForeignKey("memberships.id"), nullable=True)
+
+    apartment: Mapped["Apartment"] = relationship()
+    user: Mapped[User] = relationship()
 
 
 class Membership(Base):

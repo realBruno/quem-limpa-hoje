@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { LogOut, Users } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { api, type Apartment, type ApartmentSummary, type User } from '../api'
+import { api, type Apartment, type ApartmentSummary, type JoinResult, type MyJoinRequest, type User } from '../api'
 import { ErrorBox, Loading, useConfirm, useToast } from '../ui'
 
 /** Fuso horário do navegador (ex.: "America/Manaus"), para a escala virar o dia na hora certa. */
@@ -18,18 +18,25 @@ export default function Home({ user }: { user: User }) {
   const qc = useQueryClient()
   const navigate = useNavigate()
   const apts = useQuery({ queryKey: ['apartments'], queryFn: () => api.get<ApartmentSummary[]>('/apartments') })
+  const requests = useQuery({ queryKey: ['join-requests'], queryFn: () => api.get<MyJoinRequest[]>('/apartments/requests/mine') })
+  const cancelRequest = useMutation({
+    mutationFn: (rid: number) => api.del(`/apartments/requests/mine/${rid}`),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['join-requests'] }),
+  })
+  const [approval, setApproval] = useState(false)
   const [preset, setPreset] = useState<'pronto' | 'vazio'>('pronto')
   const [anonymous, setAnonymous] = useState(true)
 
   const join = useMutation({
-    mutationFn: (code: string) => api.post<ApartmentSummary>('/apartments/join', { code }),
-    onSuccess: (a) => {
+    mutationFn: (code: string) => api.post<JoinResult>('/apartments/join', { code }),
+    onSuccess: (r) => {
       qc.invalidateQueries({ queryKey: ['apartments'] })
-      navigate(`/a/${a.id}`)
+      qc.invalidateQueries({ queryKey: ['join-requests'] })
+      if (r.status === 'joined' && r.apartment) navigate(`/a/${r.apartment.id}`)
     },
   })
   const create = useMutation({
-    mutationFn: (name: string) => api.post<Apartment>('/apartments', { name, preset, timezone: browserTimezone(), feedback_anonymous: anonymous }),
+    mutationFn: (name: string) => api.post<Apartment>('/apartments', { name, preset, timezone: browserTimezone(), feedback_anonymous: anonymous, join_approval: approval }),
     onSuccess: (a) => {
       qc.invalidateQueries({ queryKey: ['apartments'] })
       navigate(`/a/${a.id}/ajustes`)
@@ -95,7 +102,21 @@ export default function Home({ user }: { user: User }) {
           />
         </label>
         {join.error && <ErrorBox error={join.error} />}
+        {join.data?.status === 'pending' && (
+          <p className="notice info" role="status">Pedido enviado para {join.data.apartment_name}. Quem administra precisa aprovar.</p>
+        )}
         <button className="btn primary" disabled={join.isPending}>Entrar</button>
+        {requests.data && requests.data.length > 0 && (
+          <div className="stack" style={{ gap: 6 }}>
+            <span className="muted small">Esperando aprovação</span>
+            {requests.data.map((r) => (
+              <div key={r.id} className="row-between">
+                <span>{r.apartment_name}</span>
+                <button type="button" className="btn ghost sm" disabled={cancelRequest.isPending} onClick={() => cancelRequest.mutate(r.id)}>Cancelar pedido</button>
+              </div>
+            ))}
+          </div>
+        )}
       </form>
 
       <form className="panel stack" onSubmit={onCreate}>
@@ -116,6 +137,14 @@ export default function Home({ user }: { user: User }) {
               : 'Você cria os checklists e as regras da escala do seu jeito.'}
           </p>
         </div>
+        <label className="row small">
+          <input type="checkbox" checked={approval} onChange={(e) => setApproval(e.target.checked)} /> Aprovar pedidos de entrada
+        </label>
+        <p className="hint" style={{ marginTop: -6 }}>
+          {approval
+            ? 'Quem usar o código vira um pedido, e você aprova ou recusa em Ajustes.'
+            : 'Quem tiver o código entra direto.'}
+        </p>
         <label className="row small">
           <input type="checkbox" checked={anonymous} onChange={(e) => setAnonymous(e.target.checked)} /> Apontamentos anônimos
         </label>

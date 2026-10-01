@@ -65,6 +65,7 @@ class ApartmentCreate(BaseModel):
     timezone: str = "America/Sao_Paulo"  # o front manda o fuso do navegador de quem cria
     preset: Literal["pronto", "vazio", "republica"] = "pronto"  # "republica" = nome antigo de "pronto"
     feedback_anonymous: bool = True
+    join_approval: bool = False
 
     @field_validator("timezone")
     @classmethod
@@ -82,6 +83,8 @@ class ApartmentUpdate(BaseModel):
     name: Name | None = None
     feedback_publish_hour: Annotated[int, Field(ge=0, le=23)] | None = None
     feedback_anonymous: bool | None = None
+    join_approval: bool | None = None
+    locked: bool | None = None
 
 
 class JoinIn(BaseModel):
@@ -121,10 +124,31 @@ class ApartmentOut(BaseModel):
     timezone: str
     feedback_publish_hour: int
     feedback_anonymous: bool
+    join_approval: bool
+    locked: bool
     invite_code: str | None  # só para admins
     me: MemberOut
     members: list[MemberOut]
     today: date
+
+
+class JoinOut(BaseModel):
+    status: Literal["joined", "pending"]
+    apartment_name: str
+    apartment: ApartmentSummary | None = None  # só quando entrou
+
+
+class JoinRequestOut(BaseModel):
+    id: int
+    name: str
+    email: str
+    created_at: datetime
+
+
+class MyJoinRequestOut(BaseModel):
+    id: int
+    apartment_name: str
+    created_at: datetime
 
 
 class RoleIn(BaseModel):
@@ -261,6 +285,7 @@ class TodayOut(BaseModel):
     week: list[DutyOut]
     pending_swaps_for_me: int
     new_feedback: int
+    pending_join_requests: int = 0  # só para admins
 
 
 class DutyItemOut(BaseModel):
