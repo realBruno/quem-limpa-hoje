@@ -2,8 +2,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowDown, ArrowUp, Copy, Plane, Plus, RefreshCw, Trash2, X } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { api, type Apartment, type Member, type Rule, type RuleMode, type Template } from '../api'
-import { WEEKDAYS, WEEKDAYS_SHORT, awayLabel, shortDay } from '../dates'
+import { api, type Apartment, type Duty, type Member, type Rule, type RuleMode, type Template } from '../api'
+import { WEEKDAYS, WEEKDAYS_SHORT, addDays, awayLabel, shortDay } from '../dates'
 import { useApartment, useAptId, useRules } from '../hooks'
 import { Avatar, ErrorBox, Loading, useToast } from '../ui'
 
@@ -222,20 +222,61 @@ function Members({ apt }: { apt: Apartment }) {
 
 // ---------- Regras ----------
 
-function ruleSummary(r: Rule): string {
-  if (r.mode === 'fixed') {
-    const set = r.slots.filter((s) => s.weekday !== null).sort((a, b) => a.weekday! - b.weekday!)
-    const missing = r.slots.filter((s) => s.weekday === null).map((s) => s.name)
-    const txt = set.length ? `Cada um no seu dia: ${set.map((s) => `${s.name} (${WEEKDAYS_SHORT[s.weekday!]})`).join(', ')}.` : 'Cada um escolhe o seu dia.'
-    return missing.length ? `${txt} Sem dia ainda: ${missing.join(', ')}.` : txt
-  }
-  const days = r.days_of_week.map((d) => WEEKDAYS[d]).join(', ')
-  const span = r.duration_days > 1 ? ` (${r.duration_days} dias)` : ''
-  const every = r.rotation_unit === 'week'
-    ? r.period === 1 ? 'passa para a próxima pessoa toda semana' : `passa para a próxima pessoa a cada ${r.period} semanas`
-    : r.period === 1 ? 'passa para a próxima pessoa a cada vez' : `passa a cada ${r.period} vezes`
-  const shift = r.offset ? ` Adiantado ${r.offset} ${r.offset === 1 ? 'posição' : 'posições'} em relação à ordem.` : ''
-  return `Rodízio: ${days}${span}, ${every}. Ordem: ${r.slots.map((s) => s.name).join(', ') || 'ninguém ainda'}.${shift}`
+function joinPt(items: string[]): string {
+  return items.length <= 1 ? items.join('') : `${items.slice(0, -1).join(', ')} e ${items.at(-1)}`
+}
+
+/** Uma frase do jeito que se explicaria para alguém da casa. */
+function ruleSentence(r: Rule): string {
+  if (r.mode === 'fixed') return 'Cada pessoa tem o seu dia da semana, sempre o mesmo.'
+  const days = r.days_of_week.map((d) => WEEKDAYS[d])
+  const isWeekend = (r.days_of_week.join() === '5' && r.duration_days === 2) || (r.days_of_week.join() === '5,6' && r.duration_days === 1)
+  // "Toda segunda", "Todo sábado" (sábado e domingo são masculinos)
+  const masc = r.days_of_week.every((d) => d >= 5)
+  const fem = r.days_of_week.every((d) => d < 5)
+  const when = isWeekend
+    ? 'Todo fim de semana (sábado e domingo)'
+    : fem ? `Toda ${joinPt(days)}` : masc ? `Todo ${joinPt(days)}` : `Toda semana, ${joinPt(days)}`
+  const span = r.duration_days > 1 && !isWeekend ? `, durando ${r.duration_days} dias` : ''
+  const turn = r.rotation_unit === 'occurrence'
+    ? 'cada vez é de uma pessoa diferente'
+    : r.period === 1 ? 'uma pessoa por semana, revezando' : `uma pessoa a cada ${r.period} semanas, revezando`
+  return `${when}${span}: ${turn}.`
+}
+
+function RuleCard({ apt, rule, upcoming, onEdit }: { apt: Apartment; rule: Rule; upcoming: Duty[]; onEdit?: () => void }) {
+  const fixedDays = rule.slots.filter((s) => s.weekday !== null).sort((a, b) => a.weekday! - b.weekday!)
+  const noDay = rule.slots.filter((s) => s.weekday === null).map((s) => s.name)
+  return (
+    <div className="panel stack" style={{ gap: 8 }}>
+      <div className="row-between">
+        <h3>{rule.name}</h3>
+        {onEdit && <button className="btn ghost sm" onClick={onEdit}>Editar</button>}
+      </div>
+      <p className="small">{ruleSentence(rule)}</p>
+      {rule.mode === 'fixed' ? (
+        <p className="small">
+          {fixedDays.length ? fixedDays.map((s) => `${WEEKDAYS_SHORT[s.weekday!]}: ${s.membership_id === apt.me.id ? 'você' : s.name}`).join(' · ') : 'Ninguém escolheu dia ainda.'}
+          {noDay.length > 0 && <span className="muted"> · sem dia: {joinPt(noDay)}</span>}
+        </p>
+      ) : (
+        <p className="small">Ordem: {rule.slots.map((s) => s.name).join(' → ') || 'ninguém ainda'} → e volta ao começo</p>
+      )}
+      {upcoming.length > 0 && (
+        <div className="stack" style={{ gap: 4 }}>
+          <span className="muted small">Próximas vezes</span>
+          <div className="chips">
+            {upcoming.map((d) => (
+              <span key={d.date} className={`badge ${d.is_mine ? 'done' : 'soft'}`}>
+                {shortDay(d.date)} · {d.is_mine ? 'você' : d.assignee?.name ?? 'ninguém'}
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
+      <p className="muted small">Checklist: {rule.template_name}</p>
+    </div>
+  )
 }
 
 type Draft = {
@@ -285,12 +326,12 @@ function RuleEditor({ apt, rule, templates, rules, onClose }: { apt: Apartment; 
       )
       return api.patch(`/apartments/${apt.id}/rules/${rule.id}`, diff)
     },
-    onSuccess: () => { toast(rule ? 'Regra salva. Vale a partir de hoje.' : 'Regra criada'); invalidate(); onClose() },
+    onSuccess: () => { toast(rule ? 'Tarefa salva. Vale a partir de hoje.' : 'Tarefa criada'); invalidate(); onClose() },
     onError: (e) => setError(e.message),
   })
   const end = useMutation({
     mutationFn: () => api.del(`/apartments/${apt.id}/rules/${rule!.id}`),
-    onSuccess: () => { toast('Regra encerrada'); invalidate(); onClose() },
+    onSuccess: () => { toast('Tarefa encerrada'); invalidate(); onClose() },
   })
 
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setD((p) => ({ ...p, [k]: v }))
@@ -304,13 +345,20 @@ function RuleEditor({ apt, rule, templates, rules, onClose }: { apt: Apartment; 
   return (
     <form className="panel stack" onSubmit={submit}>
       <div className="row-between">
-        <h3>{rule ? `Editar ${rule.name}` : 'Nova regra'}</h3>
+        <h3>{rule ? `Editar ${rule.name}` : 'Nova tarefa'}</h3>
         <button type="button" className="icon-btn" aria-label="Fechar" onClick={onClose}><X size={16} /></button>
       </div>
       {!rule && (
-        <div className="segmented" role="group" aria-label="Tipo de regra">
-          <button type="button" aria-pressed={mode === 'rotation'} onClick={() => setMode('rotation')}>Rodízio</button>
-          <button type="button" aria-pressed={mode === 'fixed'} onClick={() => setMode('fixed')}>Dia fixo por pessoa</button>
+        <div className="stack" style={{ gap: 6 }}>
+          <div className="segmented" role="group" aria-label="Tipo de tarefa">
+            <button type="button" aria-pressed={mode === 'rotation'} onClick={() => setMode('rotation')}>Revezamento</button>
+            <button type="button" aria-pressed={mode === 'fixed'} onClick={() => setMode('fixed')}>Dia fixo por pessoa</button>
+          </div>
+          <p className="hint">
+            {mode === 'rotation'
+              ? 'A tarefa passa de uma pessoa para a próxima, numa ordem. Bom para lixo, fim de semana, banheiro.'
+              : 'Cada pessoa tem o seu dia da semana, sempre o mesmo. Bom para a limpeza geral.'}
+          </p>
         </div>
       )}
       <label className="field">
@@ -339,7 +387,7 @@ function RuleEditor({ apt, rule, templates, rules, onClose }: { apt: Apartment; 
           </div>
           <div className="row wrap" style={{ alignItems: 'flex-end' }}>
             <label className="field grow">
-              Dura
+              Quantos dias seguidos
               <select className="input" value={d.duration_days} onChange={(e) => set('duration_days', Number(e.target.value))}>
                 {[1, 2, 3, 7].map((n) => <option key={n} value={n}>{n === 1 ? '1 dia' : `${n} dias`}</option>)}
               </select>
@@ -356,8 +404,15 @@ function RuleEditor({ apt, rule, templates, rules, onClose }: { apt: Apartment; 
               </select>
             </label>
           </div>
+          <p className="hint">
+            {d.rotation_unit === 'occurrence'
+              ? 'Cada dia marcado é de uma pessoa diferente (ex.: lixo seg, qua e sex: três pessoas na semana).'
+              : 'A mesma pessoa cuida de todos os dias marcados naquela semana; na semana seguinte, passa para a próxima.'}
+            {d.duration_days > 1 ? ` Cada vez dura ${d.duration_days} dias a partir do dia marcado (fim de semana = sábado, 2 dias).` : ''}
+          </p>
           <div className="stack" style={{ gap: 8 }}>
-            <span style={{ fontWeight: 600, fontSize: '0.92rem' }}>Ordem do rodízio</span>
+            <span style={{ fontWeight: 600, fontSize: '0.92rem' }}>Ordem do revezamento</span>
+            <span className="hint">Depois do último, volta para o primeiro. Use as setas para mudar a ordem.</span>
             <div className="list">
               {d.slots.map((s, i) => (
                 <div key={s.membership_id} className="list-row" style={{ padding: '8px 12px' }}>
@@ -365,10 +420,10 @@ function RuleEditor({ apt, rule, templates, rules, onClose }: { apt: Apartment; 
                   <span className="grow">{names.get(s.membership_id) ?? 'Ex-morador'}</span>
                   <button type="button" className="icon-btn" aria-label="Subir" onClick={() => set('slots', move(d.slots, i, -1))}><ArrowUp size={16} /></button>
                   <button type="button" className="icon-btn" aria-label="Descer" onClick={() => set('slots', move(d.slots, i, 1))}><ArrowDown size={16} /></button>
-                  <button type="button" className="icon-btn" aria-label="Tirar do rodízio" onClick={() => set('slots', d.slots.filter((x) => x !== s))}><X size={16} /></button>
+                  <button type="button" className="icon-btn" aria-label="Tirar do revezamento" onClick={() => set('slots', d.slots.filter((x) => x !== s))}><X size={16} /></button>
                 </div>
               ))}
-              {d.slots.length === 0 && <p className="empty">Ninguém no rodízio ainda.</p>}
+              {d.slots.length === 0 && <p className="empty">Ninguém no revezamento ainda.</p>}
             </div>
           </div>
         </>
@@ -384,7 +439,7 @@ function RuleEditor({ apt, rule, templates, rules, onClose }: { apt: Apartment; 
                   <option value="">Sem dia</option>
                   {WEEKDAYS.map((w, wd) => <option key={wd} value={wd} disabled={d.slots.some((o) => o !== s && o.weekday === wd)}>{w}</option>)}
                 </select>
-                <button type="button" className="icon-btn" aria-label="Tirar da regra" onClick={() => set('slots', d.slots.filter((x) => x !== s))}><X size={16} /></button>
+                <button type="button" className="icon-btn" aria-label="Tirar da tarefa" onClick={() => set('slots', d.slots.filter((x) => x !== s))}><X size={16} /></button>
               </div>
             ))}
           </div>
@@ -406,10 +461,10 @@ function RuleEditor({ apt, rule, templates, rules, onClose }: { apt: Apartment; 
       {rule && <p className="hint">Mudanças valem a partir de hoje. O histórico fica como estava.</p>}
       {error && <p className="error-text" role="alert">{error}</p>}
       <div className="row wrap">
-        <button className="btn primary" disabled={save.isPending || !templates.length}>{rule ? 'Salvar' : 'Criar regra'}</button>
+        <button className="btn primary" disabled={save.isPending || !templates.length}>{rule ? 'Salvar' : 'Criar tarefa'}</button>
         {rule && (
-          <button type="button" className="btn ghost danger" onClick={() => confirm(`Encerrar a regra ${rule.name}? Ela some da escala a partir de hoje.`) && end.mutate()}>
-            Encerrar regra
+          <button type="button" className="btn ghost danger" onClick={() => confirm(`Encerrar a tarefa ${rule.name}? Ela some da escala a partir de hoje.`) && end.mutate()}>
+            Encerrar tarefa
           </button>
         )}
       </div>
@@ -426,13 +481,16 @@ function WhoIsNext({ apt, rule, rules }: { apt: Apartment; rule: Rule; rules: Ru
   const [linked, setLinked] = useState<number[]>(linkable.filter((r) => r.slots.length === rule.slots.length).map((r) => r.id))
   const go = useMutation({
     mutationFn: () => api.post(`/apartments/${apt.id}/rules/${rule.id}/current-person`, { membership_id: Number(who), linked_rule_ids: linked }),
-    onSuccess: () => { toast('Rodízio ajustado'); invalidate() },
+    onSuccess: () => { toast('Revezamento ajustado'); invalidate() },
     onError: (e) => toast(e.message, 'error'),
   })
   return (
     <div className="stack" style={{ borderTop: '1px solid var(--linha)', paddingTop: 14 }}>
       <p style={{ fontWeight: 600 }}>De quem é a próxima vez?</p>
-      <p className="hint">Agora: {rule.next_person ?? 'ninguém'}{rule.next_date ? `, ${shortDay(rule.next_date)}` : ''}. Use quando alguém entrar ou sair e o rodízio precisar de acerto.</p>
+      <p className="hint">
+        Pela ordem, a próxima vez é de {rule.next_person ?? 'ninguém'}{rule.next_date ? ` (${shortDay(rule.next_date)})` : ''}.
+        Se a vez ficou com a pessoa errada (alguém entrou ou saiu, por exemplo), escolha quem deve ser o próximo: a ordem continua a partir dele.
+      </p>
       <div className="row">
         <select className="input grow" value={who} onChange={(e) => setWho(e.target.value)}>
           <option value="" disabled>Escolha</option>
@@ -442,7 +500,7 @@ function WhoIsNext({ apt, rule, rules }: { apt: Apartment; rule: Rule; rules: Ru
       </div>
       {linkable.length > 0 && (
         <div className="stack" style={{ gap: 6 }}>
-          <span className="hint">Ajustar junto, mantendo a mesma relação:</span>
+          <span className="hint">Mudar junto, mantendo a combinação entre elas (ex.: o banheiro fica com quem pega o fim de semana seguinte):</span>
           {linkable.map((r) => (
             <label key={r.id} className="row small">
               <input type="checkbox" checked={linked.includes(r.id)} onChange={(e) => setLinked(e.target.checked ? [...linked, r.id] : linked.filter((x) => x !== r.id))} />
@@ -459,30 +517,33 @@ function Rules({ apt, templates }: { apt: Apartment; templates: Template[] }) {
   const rules = useRules()
   const [editing, setEditing] = useState<number | 'new' | null>(null)
   const isAdmin = apt.me.role === 'admin'
+  const schedule = useQuery({
+    queryKey: ['apt', apt.id, 'schedule', 'upcoming', apt.today],
+    queryFn: () => api.get<Duty[]>(`/apartments/${apt.id}/schedule?start=${apt.today}&end=${addDays(apt.today, 41)}`),
+  })
+  const upcoming = (ruleId: number) =>
+    (schedule.data ?? []).filter((d) => d.rule_id === ruleId && !d.cancelled).slice(0, 4)
   if (rules.isPending) return <Loading />
   if (rules.error) return <ErrorBox error={rules.error} />
   return (
     <section className="stack">
       <div className="section-title">
-        <h2>Como a escala funciona</h2>
+        <h2>Tarefas da casa</h2>
         {isAdmin && editing === null && (
-          <button className="btn ghost sm" onClick={() => setEditing('new')}><Plus size={16} aria-hidden /> Nova regra</button>
+          <button className="btn ghost sm" onClick={() => setEditing('new')}><Plus size={16} aria-hidden /> Nova tarefa</button>
         )}
       </div>
+      <p className="muted small">
+        Cada tarefa tem um checklist e um jeito de dividir: <strong>dia fixo</strong> (cada pessoa tem o seu dia da semana)
+        ou <strong>revezamento</strong> (a tarefa passa de uma pessoa para a próxima, numa ordem). Abaixo, quem faz nas próximas vezes.
+      </p>
       {editing === 'new' && <RuleEditor apt={apt} rule={null} templates={templates} rules={rules.data} onClose={() => setEditing(null)} />}
-      {rules.data.length === 0 && editing === null && <p className="muted">Ainda não há regras. {isAdmin ? 'Crie a primeira para montar a escala.' : 'Quem administra o apartamento monta a escala.'}</p>}
+      {rules.data.length === 0 && editing === null && <p className="muted">Ainda não há tarefas. {isAdmin ? 'Crie a primeira para montar a escala.' : 'Quem administra o apartamento monta a escala.'}</p>}
       {rules.data.map((r) =>
         editing === r.id ? (
           <RuleEditor key={r.id} apt={apt} rule={r} templates={templates} rules={rules.data} onClose={() => setEditing(null)} />
         ) : (
-          <div key={r.id} className="panel stack" style={{ gap: 6 }}>
-            <div className="row-between">
-              <h3>{r.name}</h3>
-              {isAdmin && <button className="btn ghost sm" onClick={() => setEditing(r.id)}>Editar</button>}
-            </div>
-            <p className="small">{ruleSummary(r)}</p>
-            <p className="muted small">Checklist: {r.template_name}. {r.next_date ? `Próxima: ${r.next_person ?? 'ninguém'}, ${shortDay(r.next_date)}.` : ''}</p>
-          </div>
+          <RuleCard key={r.id} apt={apt} rule={r} upcoming={upcoming(r.id)} onEdit={isAdmin ? () => setEditing(r.id) : undefined} />
         ),
       )}
     </section>

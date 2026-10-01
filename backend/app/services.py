@@ -116,7 +116,7 @@ def set_current_person(
     """
     ids = [s.membership_id for s in sorted(rule.slots, key=lambda s: s.position)]
     if rule.mode != RuleMode.rotation or membership_id not in ids:
-        raise ValueError("A pessoa precisa participar deste rodízio.")
+        raise ValueError("A pessoa precisa participar deste revezamento.")
     current = _next_assignee(rule, today)
     if current is None:
         raise ValueError("Esta regra não tem ocorrências nos próximos meses.")
