@@ -88,6 +88,7 @@ p { margin: 0; }
 .topbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 0 20px; }
 .topbar-apt { display: flex; align-items: center; gap: 8px; text-decoration: none; color: var(--texto); font-weight: 600; min-width: 0; }
 .topbar-apt span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+button.topbar-apt { background: none; border: 0; padding: 0; font: inherit; font-weight: 600; color: var(--texto); cursor: pointer; }
 .brand { font-family: var(--display); font-weight: 800; font-size: 1.1rem; color: var(--roxo-escuro); text-decoration: none; }
 
 .tabbar {

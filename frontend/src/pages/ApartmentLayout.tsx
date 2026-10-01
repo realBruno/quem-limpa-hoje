@@ -1,5 +1,5 @@
 import { ArrowLeftRight, CalendarDays, ChevronLeft, MessageSquareText, Settings, Sparkles } from 'lucide-react'
-import { NavLink, Outlet, Link } from 'react-router-dom'
+import { NavLink, Outlet, Link, useLocation, useNavigate } from 'react-router-dom'
 import { useApartment, useBase, useToday } from '../hooks'
 import { ErrorBox } from '../ui'
 
@@ -7,6 +7,8 @@ export default function ApartmentLayout() {
   const apt = useApartment()
   const today = useToday()
   const base = useBase()
+  const location = useLocation()
+  const navigate = useNavigate()
 
   if (apt.error) {
     return (
@@ -25,6 +27,18 @@ export default function ApartmentLayout() {
     { to: `${base}/ajustes`, label: 'Ajustes', icon: Settings },
   ]
 
+  // Tela interna (um dia, nova troca): "Voltar" volta para a tela anterior.
+  // Nas telas das abas, o topo mostra o apartamento e a opção de trocar.
+  const path = location.pathname.replace(/\/$/, '')
+  const inner = !tabs.some((t) => t.to === path)
+  const parent = path.startsWith(`${base}/trocas/`) ? `${base}/trocas` : base
+
+  function back() {
+    // location.key "default" = abriu direto por um link, sem tela anterior no app
+    if (location.key !== 'default') navigate(-1)
+    else navigate(parent, { replace: true })
+  }
+
   return (
     <>
       <div className="tabbar">
@@ -40,10 +54,17 @@ export default function ApartmentLayout() {
       </div>
       <div className="shell">
         <header className="topbar">
-          <Link to="/" className="topbar-apt" aria-label="Trocar de apartamento">
-            <ChevronLeft size={18} aria-hidden />
-            <span>{apt.data?.name ?? ' '}</span>
-          </Link>
+          {inner ? (
+            <button type="button" className="topbar-apt" onClick={back}>
+              <ChevronLeft size={18} aria-hidden />
+              <span>Voltar</span>
+            </button>
+          ) : (
+            <>
+              <span className="topbar-apt"><span>{apt.data?.name ?? ' '}</span></span>
+              <Link to="/" className="btn ghost sm">Trocar</Link>
+            </>
+          )}
         </header>
         <Outlet />
       </div>
