@@ -1,11 +1,40 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import type { Duty } from './api'
 import { WEEKDAYS_SHORT, ddmm, relative, shortDay, weekday } from './dates'
 
 // ---------- Avatar ----------
 
-const AVATAR_COLORS = ['#7B5CD6', '#C2548A', '#2E8C83', '#C9702A', '#4C6FD6', '#8C5BB0']
+// Todas com contraste suficiente para as iniciais em branco, nos dois temas
+const AVATAR_COLORS = [
+  '#7B5CD6', '#C2548A', '#2E8C83', '#C9702A', '#4C6FD6',
+  '#8C5BB0', '#3F8F4E', '#B5483F', '#5E6B7D', '#8F7314',
+]
+
+const ColorCtx = createContext<Map<number, string> | null>(null)
+
+/** Cor de cada morador do apartamento: a "preferida" (id % 10) ou, se outro
+ *  já usa, a próxima livre. Estável e sem repetir até 10 moradores. */
+export function MemberColorsProvider({ memberIds, children }: { memberIds: number[]; children: ReactNode }) {
+  const key = [...memberIds].sort((a, b) => a - b).join(',')
+  const colors = useMemo(() => {
+    const map = new Map<number, string>()
+    const used = new Set<number>()
+    for (const id of key ? key.split(',').map(Number) : []) {
+      let c = id % AVATAR_COLORS.length
+      for (let tries = 0; used.has(c) && tries < AVATAR_COLORS.length; tries++) c = (c + 1) % AVATAR_COLORS.length
+      used.add(c)
+      map.set(id, AVATAR_COLORS[c])
+    }
+    return map
+  }, [key])
+  return <ColorCtx.Provider value={colors}>{children}</ColorCtx.Provider>
+}
+
+export function useMemberColor(): (id: number | undefined, name?: string | null) => string {
+  const colors = useContext(ColorCtx)
+  return (id, name) => (id !== undefined && colors?.get(id)) || AVATAR_COLORS[(id ?? hash(name ?? '')) % AVATAR_COLORS.length]
+}
 
 function hash(s: string): number {
   let h = 0
@@ -19,11 +48,12 @@ export function initials(name: string): string {
 }
 
 export function Avatar({ name, id, size }: { name?: string | null; id?: number; size?: 'sm' }) {
+  const color = useMemberColor()
   if (!name) return <span className={`avatar empty ${size ?? ''}`} aria-hidden="true">?</span>
   return (
     <span
       className={`avatar ${size ?? ''}`}
-      style={{ background: AVATAR_COLORS[(id ?? hash(name)) % AVATAR_COLORS.length] }}
+      style={{ background: color(id, name) }}
       aria-hidden="true"
     >
       {initials(name)}
