@@ -1,8 +1,8 @@
-import { ArrowLeftRight, MessageSquareText } from 'lucide-react'
+import { ArrowLeftRight, MessageSquareText, Plane } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import type { Duty } from '../api'
-import { dutyWhen, relative } from '../dates'
-import { useBase, useToday } from '../hooks'
+import { awayLabel, dutyWhen, relative } from '../dates'
+import { useApartment, useBase, useToday } from '../hooks'
 import { DutyRow, ErrorBox, Loading, ProgressRing } from '../ui'
 
 function TodayCard({ duty, today, base, secondary }: { duty: Duty; today: string; base: string; secondary?: boolean }) {
@@ -36,6 +36,7 @@ function TodayCard({ duty, today, base, secondary }: { duty: Duty; today: string
 
 export default function Today() {
   const q = useToday()
+  const apt = useApartment()
   const base = useBase()
   if (q.isPending) return <Loading />
   if (q.error) return <ErrorBox error={q.error} />
@@ -45,8 +46,16 @@ export default function Today() {
   // Só mostra "Sua próxima vez" se ela não aparece já em hoje ou nos próximos dias
   const nextIsToday = t.my_next && [...t.duties, ...upcoming].some((d) => d.rule_id === t.my_next!.rule_id && d.date === t.my_next!.date)
 
+  const away = apt.data?.me.absences.find((a) => a.start <= t.today)
+
   return (
     <div className="stack-lg">
+      {away && (
+        <Link to={`${base}/ajustes`} className="notice info">
+          <Plane size={20} aria-hidden />
+          {awayLabel(away, t.today)}. Seus dias não entram na escala enquanto isso.
+        </Link>
+      )}
       <div className="stack">
         {main ? (
           <>

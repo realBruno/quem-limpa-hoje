@@ -3,7 +3,8 @@
 Funções puras (sem banco) na primeira parte, para serem fáceis de testar.
 """
 
-from collections.abc import Iterable, Sequence
+from collections import defaultdict
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 
@@ -11,9 +12,11 @@ from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from .models import (
+    Absence,
     ChecklistItem,
     DutyCheck,
     DutyOverride,
+    Membership,
     RotationUnit,
     RuleMode,
     ScheduleRule,
@@ -72,14 +75,44 @@ def rotation_step(rule: ScheduleRule, d: date) -> int:
     return occurrences // period
 
 
-def base_assignee(rule: ScheduleRule, d: date) -> int | None:
-    """membership_id de quem a regra designa para a data d (sem considerar trocas)."""
+# away(membership_id, data) -> a pessoa está fora (ausência) nessa data?
+Away = Callable[[int, date], bool]
+
+
+def never_away(membership_id: int, d: date) -> bool:
+    return False
+
+
+def load_away(db: Session, apartment_id: int) -> Away:
+    rows = db.execute(
+        select(Absence.membership_id, Absence.start_date, Absence.end_date)
+        .join(Membership, Membership.id == Absence.membership_id)
+        .where(Membership.apartment_id == apartment_id)
+    ).all()
+    if not rows:
+        return never_away
+    periods: dict[int, list[tuple[date, date | None]]] = defaultdict(list)
+    for mid, start, end in rows:
+        periods[mid].append((start, end))
+
+    def away(membership_id: int, d: date) -> bool:
+        return any(s <= d and (e is None or d <= e) for s, e in periods.get(membership_id, ()))
+
+    return away
+
+
+def base_assignee(rule: ScheduleRule, d: date, away: Away = never_away) -> int | None:
+    """membership_id de quem a regra designa para a data d (sem considerar trocas).
+
+    Quem está fora (away) sai do ciclo: no dia fixo, ninguém; no rodízio, a
+    vez é calculada só entre quem está em casa.
+    """
     if rule.mode == RuleMode.fixed:
         for slot in rule.slots:
             if slot.weekday == d.weekday():
-                return slot.membership_id
+                return None if away(slot.membership_id, d) else slot.membership_id
         return None
-    ordered: Sequence = sorted(rule.slots, key=lambda s: s.position)
+    ordered: Sequence = [s for s in sorted(rule.slots, key=lambda s: s.position) if not away(s.membership_id, d)]
     if not ordered:
         return None
     idx = (rotation_step(rule, d) + (rule.offset or 0)) % len(ordered)
@@ -202,10 +235,15 @@ def compute_schedule(db: Session, apartment_id: int, start: date, end: date) -> 
             **extra,
         )
 
+    away = load_away(db, apartment_id)
     duties: list[Duty] = []
     for rule in rules:
         for d in occurrence_dates(rule, start, end):
-            duties.append(make(rule, d, base_assignee(rule, d), overrides.get((rule.id, d))))
+            original = base_assignee(rule, d, away)
+            ov = overrides.get((rule.id, d))
+            if original is None and base_assignee(rule, d) is not None and (ov is None or ov.membership_id is None):
+                continue  # o dia era de alguém que está fora: não acontece
+            duties.append(make(rule, d, original, ov))
 
     # Ocorrências mudadas de dia: mesma pessoa no dia novo
     taken = {(x.rule.id, x.date) for x in duties}
@@ -213,7 +251,7 @@ def compute_schedule(db: Session, apartment_id: int, start: date, end: date) -> 
         rule = rules_by_id[mv.rule_id]
         if (rule.id, mv.moved_to) in taken:  # a regra passou a ter ocorrência nesse dia
             continue
-        original = base_assignee(rule, mv.date)
+        original = base_assignee(rule, mv.date, away)
         who = mv.membership_id if mv.membership_id is not None else original
         here = overrides.get((rule.id, mv.moved_to))  # troca feita já no dia novo
         duty = make(rule, mv.moved_to, who, here, moved_from=mv.date)

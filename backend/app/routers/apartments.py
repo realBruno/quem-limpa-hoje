@@ -1,15 +1,19 @@
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import func, select
+from datetime import timedelta
+
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..config import get_settings
 from ..db import get_db
 from ..deps import admin_membership, apartment_today, current_membership, current_user
-from ..models import Apartment, Membership, Role, SwapKind, SwapRequest, SwapStatus, User
+from ..models import Absence, Apartment, DutyOverride, Membership, Role, SwapKind, SwapRequest, SwapStatus, User
 from ..presets import apply_preset
 from ..ratelimit import limiter
 from ..schemas import (
+    AbsenceIn,
+    AbsenceOut,
     ApartmentCreate,
     ApartmentOut,
     ApartmentSummary,
@@ -25,7 +29,7 @@ from ..views import active_count, admin_count, bad_request
 router = APIRouter(prefix="/api/apartments", tags=["apartamentos"])
 
 
-def _members(db: Session, apartment_id: int) -> list[MemberOut]:
+def _members(db: Session, apartment_id: int, today) -> list[MemberOut]:
     covers = db.execute(
         select(SwapRequest.requester_id, SwapRequest.resolved_by_id).where(
             SwapRequest.apartment_id == apartment_id,
@@ -39,10 +43,22 @@ def _members(db: Session, apartment_id: int) -> list[MemberOut]:
         .where(Membership.apartment_id == apartment_id, Membership.active.is_(True))
         .order_by(Membership.joined_at)
     ).all()
+    absences: dict[int, list[AbsenceOut]] = {}
+    for ab in db.scalars(
+        select(Absence)
+        .join(Membership, Membership.id == Absence.membership_id)
+        .where(
+            Membership.apartment_id == apartment_id,
+            or_(Absence.end_date.is_(None), Absence.end_date >= today),
+        )
+        .order_by(Absence.start_date)
+    ):
+        absences.setdefault(ab.membership_id, []).append(AbsenceOut(id=ab.id, start=ab.start_date, end=ab.end_date))
     return [
         MemberOut(
             id=m.id,
             name=name,
+            absences=absences.get(m.id, []),
             role=m.role,
             covered_for_others=sum(1 for _, by in covers if by == m.id),
             was_covered=sum(1 for req, _ in covers if req == m.id),
@@ -52,7 +68,7 @@ def _members(db: Session, apartment_id: int) -> list[MemberOut]:
 
 
 def _apartment_out(db: Session, apt: Apartment, me: Membership) -> ApartmentOut:
-    members = _members(db, apt.id)
+    members = _members(db, apt.id, apartment_today(apt))
     return ApartmentOut(
         id=apt.public_id,
         name=apt.name,
@@ -188,5 +204,81 @@ def set_role(
     if target.role == Role.admin and data.role == Role.member and admin_count(db, me.apartment_id) == 1:
         raise bad_request("O apartamento precisa de pelo menos um admin.")
     target.role = data.role
+    db.commit()
+    return _apartment_out(db, me.apartment, me)
+
+
+def _absence_target(db: Session, me: Membership, membership_id: int) -> Membership:
+    target = db.get(Membership, membership_id)
+    if target is None or target.apartment_id != me.apartment_id or not target.active:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Membro não encontrado.")
+    if target.id != me.id and me.role != Role.admin:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Só o próprio morador ou quem administra pode fazer isso.")
+    return target
+
+
+@router.post("/{apartment_id}/members/{membership_id}/absences", response_model=ApartmentOut)
+def add_absence(
+    membership_id: int,
+    data: AbsenceIn,
+    me: Membership = Depends(current_membership),
+    db: Session = Depends(get_db),
+):
+    """Suspende os dias de limpeza de alguém por um período (viagem, férias)."""
+    today = apartment_today(me.apartment)
+    target = _absence_target(db, me, membership_id)
+    if data.start < today:
+        raise bad_request("A ausência começa de hoje em diante: o passado da escala não muda.")
+    if data.end is not None and data.end < data.start:
+        raise bad_request("A volta precisa ser depois da saída.")
+    for other in db.scalars(select(Absence).where(Absence.membership_id == target.id)):
+        if (other.end_date is None or other.end_date >= data.start) and (
+            data.end is None or other.start_date <= data.end
+        ):
+            raise bad_request("Já existe uma ausência nesse período.")
+    db.add(Absence(membership_id=target.id, start_date=data.start, end_date=data.end))
+
+    # Compromissos que a pessoa tinha no período (dias assumidos por troca,
+    # mudanças de dia, pedidos pendentes) deixam de valer
+    in_period = [DutyOverride.date >= data.start]
+    if data.end is not None:
+        in_period.append(DutyOverride.date <= data.end)
+    for ov in db.scalars(select(DutyOverride).where(DutyOverride.membership_id == target.id, *in_period)):
+        db.delete(ov)
+    swaps_in_period = [SwapRequest.date >= data.start]
+    if data.end is not None:
+        swaps_in_period.append(SwapRequest.date <= data.end)
+    for s in db.scalars(
+        select(SwapRequest).where(
+            SwapRequest.apartment_id == me.apartment_id,
+            SwapRequest.status == SwapStatus.pending,
+            or_(SwapRequest.requester_id == target.id, SwapRequest.target_id == target.id),
+            *swaps_in_period,
+        )
+    ):
+        s.status = SwapStatus.cancelled
+    db.commit()
+    return _apartment_out(db, me.apartment, me)
+
+
+@router.delete("/{apartment_id}/members/{membership_id}/absences/{absence_id}", response_model=ApartmentOut)
+def end_absence(
+    membership_id: int,
+    absence_id: int,
+    me: Membership = Depends(current_membership),
+    db: Session = Depends(get_db),
+):
+    """Cancela uma ausência futura, ou encerra a atual (a pessoa voltou hoje)."""
+    today = apartment_today(me.apartment)
+    target = _absence_target(db, me, membership_id)
+    ab = db.get(Absence, absence_id)
+    if ab is None or ab.membership_id != target.id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Ausência não encontrada.")
+    if ab.end_date is not None and ab.end_date < today:
+        raise bad_request("Essa ausência já terminou.")
+    if ab.start_date >= today:
+        db.delete(ab)
+    else:
+        ab.end_date = today - timedelta(days=1)  # o que passou fica como foi
     db.commit()
     return _apartment_out(db, me.apartment, me)

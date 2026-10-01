@@ -86,9 +86,21 @@ class JoinIn(BaseModel):
     code: Annotated[str, StringConstraints(strip_whitespace=True, min_length=4, max_length=20)]
 
 
+class AbsenceIn(BaseModel):
+    start: date
+    end: date | None = None  # None = até voltar
+
+
+class AbsenceOut(BaseModel):
+    id: int
+    start: date
+    end: date | None
+
+
 class MemberOut(BaseModel):
     id: int  # membership id (só vale dentro do apartamento)
     name: str
+    absences: list[AbsenceOut] = []  # atuais e futuras
     role: Role
     covered_for_others: int = 0
     was_covered: int = 0

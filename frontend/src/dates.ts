@@ -55,3 +55,9 @@ export function relative(iso: string, today: string): string {
 export function mondayOf(iso: string): string {
   return addDays(iso, -weekday(iso))
 }
+
+/** "Fora até 18/10", "Fora de 05/10 a 18/10", "Fora até voltar" */
+export function awayLabel(a: { start: string; end: string | null }, today: string): string {
+  if (a.start > today) return a.end ? `Fora de ${ddmm(a.start)} a ${ddmm(a.end)}` : `Fora a partir de ${ddmm(a.start)}`
+  return a.end ? `Fora até ${ddmm(a.end)}` : 'Fora até voltar'
+}
