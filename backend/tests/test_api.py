@@ -509,3 +509,13 @@ def test_set_current_person_keeps_linked_rules_in_sync(republica):
     # O passado (banheiro de 30/09, Lucas) continua igual
     past = p["Aline"].get(f"{base}/schedule", params={"start": "2026-09-30", "end": "2026-09-30"}).json()
     assert names(past) == [("Banheiro", "2026-09-30", "Lucas")]
+
+
+def test_old_preset_name_still_works_and_timezone_comes_from_client(make_user):
+    c = make_user("Fuso")
+    apt = c.post("/api/apartments", json={"name": "Casa", "preset": "republica", "timezone": "America/Manaus"}).json()
+    assert apt["timezone"] == "America/Manaus"
+    assert {r["name"] for r in c.get(f"/api/apartments/{apt['id']}/rules").json()} == {
+        "Limpeza da semana", "Fim de semana", "Banheiro"}
+    bad = c.post("/api/apartments", json={"name": "Casa", "timezone": "Lua/Base"})
+    assert bad.status_code == 422

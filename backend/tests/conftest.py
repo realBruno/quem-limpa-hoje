@@ -50,7 +50,7 @@ def make_user():
 def republica(make_user):
     """Apartamento com o modelo "república" e quatro moradores, cada um no seu dia."""
     aline = make_user("Aline")
-    r = aline.post("/api/apartments", json={"name": "Apto 302", "preset": "republica"})
+    r = aline.post("/api/apartments", json={"name": "Apto 302", "preset": "pronto", "timezone": "America/Bahia"})
     assert r.status_code == 201, r.text
     apt = r.json()
     code = apt["invite_code"]

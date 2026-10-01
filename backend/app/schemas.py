@@ -62,8 +62,8 @@ class UserOut(ORM):
 
 class ApartmentCreate(BaseModel):
     name: Name
-    timezone: str = "America/Bahia"
-    preset: Literal["republica", "vazio"] = "republica"
+    timezone: str = "America/Sao_Paulo"  # o front manda o fuso do navegador de quem cria
+    preset: Literal["pronto", "vazio", "republica"] = "pronto"  # "republica" = nome antigo de "pronto"
 
     @field_validator("timezone")
     @classmethod

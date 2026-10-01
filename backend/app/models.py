@@ -98,7 +98,7 @@ class Apartment(Base):
     public_id: Mapped[str] = mapped_column(String(16), unique=True, index=True, default=new_public_id)
     name: Mapped[str] = mapped_column(String(80))
     invite_code: Mapped[str] = mapped_column(String(9), unique=True, index=True)
-    timezone: Mapped[str] = mapped_column(String(64), default="America/Bahia")
+    timezone: Mapped[str] = mapped_column(String(64), default="America/Sao_Paulo")
     # Hora local em que os apontamentos anônimos do dia são publicados em lote
     feedback_publish_hour: Mapped[int] = mapped_column(Integer, default=20)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
