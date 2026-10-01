@@ -4,7 +4,7 @@ Escala de limpeza para apartamentos compartilhados (repúblicas, residência est
 
 ## O que já funciona
 
-- **Apartamentos com código de convite** (formato `K7QM-3XRT`). Uma pessoa pode estar em vários apartamentos. O admin pode gerar um código novo a qualquer momento, e o antigo deixa de valer.
+- **Apartamentos com código de convite** (formato `K7QM-3XRT`). Uma pessoa pode estar em vários apartamentos. O admin pode gerar um código novo a qualquer momento, e o antigo deixa de valer. O código também muda sozinho sempre que alguém sai, é removido ou exclui a conta.
 - **Regras de escala flexíveis**, combinadas como o apartamento quiser:
   - *dia fixo por pessoa* (cada um escolhe o seu dia útil);
   - *rodízio* em dias da semana escolhidos, passando a cada semana, a cada 2 semanas ou a cada ocorrência;

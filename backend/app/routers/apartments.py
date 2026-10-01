@@ -18,18 +18,11 @@ from ..schemas import (
     MemberOut,
     RoleIn,
 )
-from ..security import generate_invite_code, normalize_invite_code
-from ..services import add_member_to_rules, remove_member
+from ..security import normalize_invite_code
+from ..services import add_member_to_rules, remove_member, unique_invite_code
 from ..views import active_count, admin_count, bad_request
 
 router = APIRouter(prefix="/api/apartments", tags=["apartamentos"])
-
-
-def _unique_code(db: Session) -> str:
-    while True:
-        code = generate_invite_code()
-        if not db.scalar(select(Apartment.id).where(Apartment.invite_code == code)):
-            return code
 
 
 def _members(db: Session, apartment_id: int) -> list[MemberOut]:
@@ -94,7 +87,7 @@ def list_apartments(user: User = Depends(current_user), db: Session = Depends(ge
 def create_apartment(
     data: ApartmentCreate, user: User = Depends(current_user), db: Session = Depends(get_db)
 ):
-    apt = Apartment(name=data.name, timezone=data.timezone, invite_code=_unique_code(db))
+    apt = Apartment(name=data.name, timezone=data.timezone, invite_code=unique_invite_code(db))
     db.add(apt)
     db.flush()
     me = Membership(user_id=user.id, apartment_id=apt.id, role=Role.admin)
@@ -158,7 +151,7 @@ def update_apartment(
 @router.post("/{apartment_id}/invite-code", response_model=ApartmentOut)
 def regenerate_code(me: Membership = Depends(admin_membership), db: Session = Depends(get_db)):
     """Gera um código novo; o antigo deixa de funcionar."""
-    me.apartment.invite_code = _unique_code(db)
+    me.apartment.invite_code = unique_invite_code(db)
     db.commit()
     return _apartment_out(db, me.apartment, me)
 
@@ -178,9 +171,7 @@ def remove(membership_id: int, me: Membership = Depends(admin_membership), db: S
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Membro não encontrado.")
     if target.id == me.id:
         raise bad_request("Para sair, use a opção de sair do apartamento.")
-    remove_member(db, target, apartment_today(me.apartment))
-    # Quem foi removido conhece o código: sem trocar, entraria de novo na hora
-    me.apartment.invite_code = _unique_code(db)
+    remove_member(db, target, apartment_today(me.apartment))  # troca o código de convite
     db.commit()
 
 
