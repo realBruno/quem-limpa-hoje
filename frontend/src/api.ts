@@ -34,7 +34,7 @@ export interface Person { membership_id: number; name: string }
 export interface Duty {
   rule_id: number
   rule_name: string
-  template_name: string
+  template_names: string[]
   date: string
   end_date: string
   assignee: Person | null
@@ -73,7 +73,7 @@ export interface Feedback {
   about: Person | null
   author: Person | null
 }
-export interface DutyItem { id: number; text: string; checked: boolean; checked_by: string | null }
+export interface DutyItem { id: number; template_id: number; template_name: string; text: string; checked: boolean; checked_by: string | null }
 export interface DutyDetail {
   duty: Duty
   items: DutyItem[]
@@ -87,8 +87,8 @@ export interface Slot { membership_id: number; name: string; weekday: number | n
 export interface Rule {
   id: number
   name: string
-  template_id: number
-  template_name: string
+  template_ids: number[]
+  templates: { id: number; name: string }[]
   mode: RuleMode
   days_of_week: number[]
   duration_days: number

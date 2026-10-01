@@ -190,6 +190,7 @@ a.list-row:hover { background: var(--lilas-claro); }
 @media (prefers-color-scheme: dark) { .btn.primary { color: #16121f; } }
 .btn.ghost { background: transparent; border-color: transparent; color: var(--roxo-escuro); padding: 0 10px; }
 .btn.danger { color: var(--atrasado-texto); }
+.list-heading { margin: 0; padding: 10px 14px 4px; font-size: 0.8rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--texto-2); }
 .drag-handle { cursor: grab; touch-action: none; }
 .drag-handle:active { cursor: grabbing; }
 .list-row.dragging { position: relative; z-index: 2; background: var(--superficie); box-shadow: 0 8px 24px rgb(0 0 0 / 0.25); }

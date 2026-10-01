@@ -189,7 +189,7 @@ class SlotIn(BaseModel):
 
 class RuleIn(BaseModel):
     name: Name
-    template_id: int
+    template_ids: Annotated[list[int], Field(min_length=1, max_length=10)]
     mode: RuleMode
     days_of_week: list[Weekday] = []
     duration_days: Annotated[int, Field(ge=1, le=7)] = 1
@@ -206,7 +206,7 @@ class RuleUpdate(BaseModel):
     """Só os campos enviados são alterados."""
 
     name: Name | None = None
-    template_id: int | None = None
+    template_ids: Annotated[list[int], Field(min_length=1, max_length=10)] | None = None
     days_of_week: list[Weekday] | None = None
     duration_days: Annotated[int, Field(ge=1, le=7)] | None = None
     rotation_unit: RotationUnit | None = None
@@ -223,11 +223,16 @@ class SlotOut(BaseModel):
     weekday: int | None
 
 
+class TemplateRef(BaseModel):
+    id: int
+    name: str
+
+
 class RuleOut(BaseModel):
     id: int
     name: str
-    template_id: int
-    template_name: str
+    template_ids: list[int]
+    templates: list[TemplateRef]
     mode: RuleMode
     days_of_week: list[int]
     duration_days: int
@@ -263,7 +268,7 @@ class PersonRef(BaseModel):
 class DutyOut(BaseModel):
     rule_id: int
     rule_name: str
-    template_name: str
+    template_names: list[str]
     date: date
     end_date: date
     assignee: PersonRef | None
@@ -290,6 +295,8 @@ class TodayOut(BaseModel):
 
 class DutyItemOut(BaseModel):
     id: int
+    template_id: int
+    template_name: str
     text: str
     checked: bool
     checked_by: str | None

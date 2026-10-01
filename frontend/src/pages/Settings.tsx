@@ -336,14 +336,14 @@ function RuleCard({ apt, rule, upcoming, onEdit }: { apt: Apartment; rule: Rule;
           </div>
         </div>
       )}
-      <p className="muted small">Checklist: {rule.template_name}</p>
+      <p className="muted small">{rule.templates.length === 1 ? 'Checklist' : 'Checklists'}: {rule.templates.map((t) => t.name).join(' + ')}</p>
     </div>
   )
 }
 
 type Draft = {
   name: string
-  template_id: number
+  template_ids: number[]
   mode: RuleMode
   days_of_week: number[]
   duration_days: number
@@ -357,14 +357,14 @@ type Draft = {
 function draftFrom(r: Rule | null, templates: Template[], mode: RuleMode): Draft {
   if (r) {
     return {
-      name: r.name, template_id: r.template_id, mode: r.mode, days_of_week: r.days_of_week,
+      name: r.name, template_ids: r.template_ids, mode: r.mode, days_of_week: r.days_of_week,
       duration_days: r.duration_days, rotation_unit: r.rotation_unit, period: r.period,
       self_pick: r.self_pick, auto_include_new: r.auto_include_new,
       slots: r.slots.map((s) => ({ membership_id: s.membership_id, weekday: s.weekday })),
     }
   }
   return {
-    name: '', template_id: templates[0]?.id ?? 0, mode, days_of_week: [], duration_days: 1,
+    name: '', template_ids: templates[0] ? [templates[0].id] : [], mode, days_of_week: [], duration_days: 1,
     rotation_unit: 'week', period: 1, self_pick: true, auto_include_new: true, slots: [],
   }
 }
@@ -503,12 +503,27 @@ function RuleEditor({ apt, rule, templates, rules, onClose }: { apt: Apartment; 
         Nome
         <input className="input" required maxLength={80} value={d.name} onChange={(e) => set('name', e.target.value)} placeholder={mode === 'rotation' ? 'Lixo' : 'Limpeza da semana'} />
       </label>
-      <label className="field">
-        Checklist
-        <select className="input" value={d.template_id} onChange={(e) => set('template_id', Number(e.target.value))}>
-          {templates.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-        </select>
-      </label>
+      <div className="stack" style={{ gap: 8 }}>
+        <span style={{ fontWeight: 600, fontSize: '0.92rem' }}>Checklists</span>
+        <div className="chips" role="group" aria-label="Checklists da tarefa">
+          {templates.map((t) => {
+            const on = d.template_ids.includes(t.id)
+            return (
+              <button
+                key={t.id}
+                type="button"
+                className="chip"
+                aria-pressed={on}
+                // Pelo menos uma: não deixa desmarcar a última
+                onClick={() => set('template_ids', on ? (d.template_ids.length > 1 ? d.template_ids.filter((x) => x !== t.id) : d.template_ids) : [...d.template_ids, t.id])}
+              >
+                {t.name}
+              </button>
+            )
+          })}
+        </div>
+        <p className="hint">Escolha uma ou mais. No dia da limpeza, os itens aparecem juntos, na ordem em que você marcou.</p>
+      </div>
 
       {mode === 'rotation' ? (
         <>
@@ -588,7 +603,7 @@ function RuleEditor({ apt, rule, templates, rules, onClose }: { apt: Apartment; 
       {rule && <p className="hint">Mudanças valem a partir de hoje. O histórico fica como estava.</p>}
       {error && <p className="error-text" role="alert">{error}</p>}
       <div className="row wrap">
-        <button className="btn primary" disabled={save.isPending || !templates.length}>{rule ? 'Salvar' : 'Criar tarefa'}</button>
+        <button className="btn primary" disabled={save.isPending || !d.template_ids.length}>{rule ? 'Salvar' : 'Criar tarefa'}</button>
         {rule && (
           <button type="button" className="btn ghost danger" onClick={async () => {
             const ok = await ask({ title: `Encerrar ${rule.name}?`, message: 'A tarefa some da escala a partir de hoje. O histórico continua.', confirmText: 'Encerrar', danger: true })

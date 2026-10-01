@@ -31,7 +31,7 @@ def duty_out(d: Duty, names: dict[int, str], me: Membership) -> DutyOut:
     return DutyOut(
         rule_id=d.rule.id,
         rule_name=d.rule.name,
-        template_name=d.rule.template.name,
+        template_names=d.template_names,
         date=d.date,
         end_date=d.end_date,
         assignee=person(names, d.membership_id),
