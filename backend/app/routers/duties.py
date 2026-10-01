@@ -19,7 +19,7 @@ from ..models import (
     SwapRequest,
     SwapStatus,
 )
-from ..scheduling import Duty, compute_schedule, get_duty, move_options
+from ..scheduling import Duty, compute_schedule, get_duty, move_options, rule_items
 from ..schemas import CheckIn, DutyDetailOut, DutyItemOut, DutyOut, MoveIn, OverrideIn, TodayOut
 from ..views import active_count, active_member, bad_request, duty_out, get_rule, member_names
 from .feedback import about_id, feedback_out
@@ -172,12 +172,13 @@ def duty_detail(
     items = [
         DutyItemOut(
             id=i.id,
+            template_id=t.id,
+            template_name=t.name,
             text=i.text,
             checked=i.id in checks,
             checked_by=names.get(checks[i.id].membership_id) if i.id in checks else None,
         )
-        for i in duty.rule.template.items
-        if i.active
+        for t, i in rule_items(db, duty.rule)
     ]
     fbs = db.scalars(
         select(Feedback).where(
@@ -213,7 +214,7 @@ def check_item(
     if not can_check(duty, me, today):
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Só quem está na vez pode marcar os itens, no dia da limpeza.")
     item = db.get(ChecklistItem, item_id)
-    if item is None or item.template_id != duty.rule.template_id or not item.active:
+    if item is None or item.template_id not in duty.rule.template_ids or not item.active:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Item não encontrado.")
     existing = db.scalar(
         select(DutyCheck).where(DutyCheck.rule_id == rule_id, DutyCheck.date == day, DutyCheck.item_id == item_id)

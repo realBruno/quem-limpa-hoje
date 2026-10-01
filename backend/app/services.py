@@ -27,7 +27,7 @@ from .security import generate_invite_code
 
 RULE_FIELDS = (
     "name",
-    "template_id",
+    "template_ids",
     "mode",
     "days_of_week",
     "duration_days",

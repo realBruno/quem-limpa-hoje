@@ -207,7 +207,9 @@ class ScheduleRule(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     apartment_id: Mapped[int] = mapped_column(ForeignKey("apartments.id"), index=True)
     name: Mapped[str] = mapped_column(String(80))
-    template_id: Mapped[int] = mapped_column(ForeignKey("checklist_templates.id"))
+    # Checklists da tarefa, na ordem em que aparecem no dia (ex.: [Cozinha, Banheiro]).
+    # Checklists nunca são apagadas de verdade (active=False), então os ids não ficam órfãos.
+    template_ids: Mapped[list[int]] = mapped_column(JSON, default=list)
     mode: Mapped[RuleMode] = mapped_column(_enum(RuleMode))
     # Dias da semana (0 = segunda ... 6 = domingo). No modo fixed vem dos slots.
     days_of_week: Mapped[list[int]] = mapped_column(JSON, default=list)
@@ -226,7 +228,6 @@ class ScheduleRule(Base):
     # Se quem entra no apartamento é incluído no fim do rodízio automaticamente
     auto_include_new: Mapped[bool] = mapped_column(Boolean, default=True)
 
-    template: Mapped[ChecklistTemplate] = relationship()
     slots: Mapped[list["RuleSlot"]] = relationship(
         back_populates="rule", order_by="RuleSlot.position", cascade="all, delete-orphan"
     )

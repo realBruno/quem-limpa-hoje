@@ -88,7 +88,7 @@ def create_feedback(
         raise bad_request("Dá para apontar algo só sobre limpezas de outras pessoas, da última semana.")
     if data.item_id is not None:
         item = db.get(ChecklistItem, data.item_id)
-        if item is None or item.template_id != rule.template_id:
+        if item is None or item.template_id not in rule.template_ids:
             raise bad_request("Item inválido.")
     # Limite contra enxurrada de apontamentos. Fica só em memória (nunca no banco
     # nem em log) e some sozinho: não serve para descobrir quem escreveu depois.

@@ -5,7 +5,7 @@ Funções puras (sem banco) na primeira parte, para serem fáceis de testar.
 
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, timedelta
 
 from sqlalchemy import and_, func, or_, select
@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session, selectinload
 from .models import (
     Absence,
     ChecklistItem,
+    ChecklistTemplate,
     DutyCheck,
     DutyOverride,
     Membership,
@@ -133,6 +134,7 @@ class Duty:
     # com moved_to; a nova tem moved_from apontando para a data original
     moved_to: date | None = None
     moved_from: date | None = None
+    template_names: list[str] = field(default_factory=list)
 
     @property
     def end_date(self) -> date:
@@ -151,7 +153,7 @@ def load_rules(db: Session, apartment_id: int, start: date, end: date) -> list[S
             ScheduleRule.valid_from <= end,
             (ScheduleRule.valid_until.is_(None)) | (ScheduleRule.valid_until >= start),
         )
-        .options(selectinload(ScheduleRule.slots), selectinload(ScheduleRule.template))
+        .options(selectinload(ScheduleRule.slots))
     )
     return list(db.scalars(stmt))
 
@@ -185,7 +187,7 @@ def compute_schedule(db: Session, apartment_id: int, start: date, end: date) -> 
         for r in db.scalars(
             select(ScheduleRule)
             .where(ScheduleRule.id.in_(missing))
-            .options(selectinload(ScheduleRule.slots), selectinload(ScheduleRule.template))
+            .options(selectinload(ScheduleRule.slots))
         ):
             rules_by_id[r.id] = r
     rule_ids = list(rules_by_id)
@@ -203,12 +205,16 @@ def compute_schedule(db: Session, apartment_id: int, start: date, end: date) -> 
             .group_by(DutyCheck.rule_id, DutyCheck.date)
         )
     }
+    template_ids = {t for r in rules_by_id.values() for t in r.template_ids}
+    template_names = {
+        t.id: t.name for t in db.scalars(select(ChecklistTemplate).where(ChecklistTemplate.id.in_(template_ids)))
+    }
     totals = {
         tid: n
         for tid, n in db.execute(
             select(ChecklistItem.template_id, func.count())
             .where(
-                ChecklistItem.template_id.in_({r.template_id for r in rules_by_id.values()}),
+                ChecklistItem.template_id.in_(template_ids),
                 ChecklistItem.active.is_(True),
             )
             .group_by(ChecklistItem.template_id)
@@ -230,7 +236,8 @@ def compute_schedule(db: Session, apartment_id: int, start: date, end: date) -> 
             cancelled=cancelled,
             override_note=note,
             checked=checks.get((rule.id, d), 0),
-            total=totals.get(rule.template_id, 0),
+            total=sum(totals.get(t, 0) for t in rule.template_ids),
+            template_names=[template_names[t] for t in rule.template_ids if t in template_names],
             moved_to=ov.moved_to if ov is not None else None,
             **extra,
         )
@@ -260,6 +267,19 @@ def compute_schedule(db: Session, apartment_id: int, start: date, end: date) -> 
 
     duties.sort(key=lambda x: (x.date, x.rule.name))
     return duties
+
+
+def rule_items(db: Session, rule: ScheduleRule) -> list[tuple[ChecklistTemplate, ChecklistItem]]:
+    """Itens ativos de todas as checklists da tarefa, na ordem das checklists."""
+    templates = {
+        t.id: t
+        for t in db.scalars(
+            select(ChecklistTemplate)
+            .where(ChecklistTemplate.id.in_(rule.template_ids))
+            .options(selectinload(ChecklistTemplate.items))
+        )
+    }
+    return [(templates[t], i) for t in rule.template_ids if t in templates for i in templates[t].items if i.active]
 
 
 def get_duty(db: Session, rule: ScheduleRule, d: date) -> Duty | None:

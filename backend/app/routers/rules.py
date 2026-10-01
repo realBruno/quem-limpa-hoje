@@ -1,17 +1,24 @@
 from datetime import timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy.orm import Session
+from sqlalchemy import select
+from sqlalchemy.orm import Session, object_session
 
 from ..db import get_db
 from ..deps import admin_membership, apartment_today, current_membership
 from ..models import ChecklistTemplate, Membership, RuleMode, RuleSlot, ScheduleRule
 from ..scheduling import Away, base_assignee, load_away, monday_of, never_away, occurrence_dates
-from ..schemas import CurrentPersonIn, MyDayIn, RuleIn, RuleOut, RuleUpdate, SlotIn, SlotOut
+from ..schemas import CurrentPersonIn, MyDayIn, RuleIn, RuleOut, RuleUpdate, SlotIn, SlotOut, TemplateRef
 from ..services import SlotSpec, current_rules, set_current_person, update_rule
 from ..views import active_member, bad_request, get_rule, member_names
 
 router = APIRouter(prefix="/api/apartments/{apartment_id}/rules", tags=["regras"])
+
+
+def _template_refs(rule: ScheduleRule) -> list[TemplateRef]:
+    db = object_session(rule)
+    found = {t.id: t.name for t in db.scalars(select(ChecklistTemplate).where(ChecklistTemplate.id.in_(rule.template_ids)))}
+    return [TemplateRef(id=t, name=found[t]) for t in rule.template_ids if t in found]
 
 
 def _out(rule: ScheduleRule, names: dict[int, str], today, away: Away = never_away) -> RuleOut:
@@ -25,8 +32,8 @@ def _out(rule: ScheduleRule, names: dict[int, str], today, away: Away = never_aw
     return RuleOut(
         id=rule.id,
         name=rule.name,
-        template_id=rule.template_id,
-        template_name=rule.template.name,
+        template_ids=rule.template_ids,
+        templates=_template_refs(rule),
         mode=rule.mode,
         days_of_week=sorted(rule.days_of_week or []),
         duration_days=rule.duration_days,
@@ -46,12 +53,15 @@ def _out(rule: ScheduleRule, names: dict[int, str], today, away: Away = never_aw
     )
 
 
-def _validate(db: Session, apartment_id: int, mode: RuleMode, template_id: int | None,
+def _validate(db: Session, apartment_id: int, mode: RuleMode, template_ids: list[int] | None,
               days: list[int] | None, slots: list[SlotIn] | None) -> None:
-    if template_id is not None:
-        t = db.get(ChecklistTemplate, template_id)
-        if t is None or t.apartment_id != apartment_id or not t.active:
-            raise bad_request("Checklist inválido.")
+    if template_ids is not None:
+        if len(template_ids) != len(set(template_ids)):
+            raise bad_request("A mesma checklist aparece duas vezes.")
+        for tid in template_ids:
+            t = db.get(ChecklistTemplate, tid)
+            if t is None or t.apartment_id != apartment_id or not t.active:
+                raise bad_request("Checklist inválida.")
     if slots is not None:
         ids = [s.membership_id for s in slots]
         if len(ids) != len(set(ids)):
@@ -75,12 +85,12 @@ def list_rules(me: Membership = Depends(current_membership), db: Session = Depen
 
 @router.post("", response_model=RuleOut, status_code=status.HTTP_201_CREATED)
 def create_rule(data: RuleIn, me: Membership = Depends(admin_membership), db: Session = Depends(get_db)):
-    _validate(db, me.apartment_id, data.mode, data.template_id, data.days_of_week, data.slots)
+    _validate(db, me.apartment_id, data.mode, data.template_ids, data.days_of_week, data.slots)
     today = apartment_today(me.apartment)
     rule = ScheduleRule(
         apartment_id=me.apartment_id,
         name=data.name,
-        template_id=data.template_id,
+        template_ids=list(data.template_ids),
         mode=data.mode,
         days_of_week=sorted(set(data.days_of_week)) if data.mode == RuleMode.rotation else [],
         duration_days=data.duration_days,
@@ -120,7 +130,7 @@ def patch_rule(
     changes = {k: v for k, v in changes.items() if v is not None}
     if "days_of_week" in changes:
         changes["days_of_week"] = sorted(set(changes["days_of_week"]))
-    _validate(db, me.apartment_id, rule.mode, changes.get("template_id"), changes.get("days_of_week"), data.slots)
+    _validate(db, me.apartment_id, rule.mode, changes.get("template_ids"), changes.get("days_of_week"), data.slots)
     slots = None
     if data.slots is not None:
         slots = [

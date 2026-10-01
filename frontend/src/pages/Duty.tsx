@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeftRight, CalendarClock, Check, EyeOff } from 'lucide-react'
-import { useState, type FormEvent } from 'react'
+import { Fragment, useState, type FormEvent } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api, type DutyDetail, type Feedback } from '../api'
 import { dutyWhen, shortDay } from '../dates'
@@ -188,7 +188,7 @@ export default function DutyPage() {
 
       <section className="stack">
         <div className="section-title">
-          <h2>{duty.template_name}</h2>
+          <h2>{duty.template_names.length === 1 ? duty.template_names[0] : 'Checklist'}</h2>
           <span className="muted small">{duty.checked} de {duty.total}</span>
         </div>
         <ProgressBar done={duty.checked} total={duty.total} />
@@ -196,8 +196,13 @@ export default function DutyPage() {
           <p className="muted small">Dá para marcar os itens a partir do dia da limpeza.</p>
         )}
         <div className="list">
-          {items.map((i) => (
-            <label key={i.id} className={`check ${can_check ? '' : 'readonly'}`}>
+          {items.map((i, idx) => (
+            <Fragment key={i.id}>
+            {/* Várias checklists: um título antes dos itens de cada uma */}
+            {duty.template_names.length > 1 && (idx === 0 || items[idx - 1].template_id !== i.template_id) && (
+              <p className="list-heading">{i.template_name}</p>
+            )}
+            <label className={`check ${can_check ? '' : 'readonly'}`}>
               <input
                 type="checkbox"
                 checked={i.checked}
@@ -207,8 +212,9 @@ export default function DutyPage() {
               <span className="box"><Check size={16} strokeWidth={3} aria-hidden /></span>
               <span className="check-text grow">{i.text}</span>
             </label>
+            </Fragment>
           ))}
-          {items.length === 0 && <p className="empty">Esse checklist ainda não tem itens.</p>}
+          {items.length === 0 && <p className="empty">Essa tarefa ainda não tem itens de checklist.</p>}
         </div>
       </section>
 
