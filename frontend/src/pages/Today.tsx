@@ -1,4 +1,4 @@
-import { ArrowLeftRight, MessageSquareText, Plane } from 'lucide-react'
+import { ArrowLeftRight, MessageSquareText, Plane, UserPlus } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import type { Duty } from '../api'
 import { awayLabel, dutyWhen, relative } from '../dates'
@@ -70,8 +70,14 @@ export default function Today() {
         )}
       </div>
 
-      {(t.pending_swaps_for_me > 0 || t.new_feedback > 0) && (
+      {(t.pending_swaps_for_me > 0 || t.new_feedback > 0 || t.pending_join_requests > 0) && (
         <div className="stack">
+          {t.pending_join_requests > 0 && (
+            <Link to={`${base}/ajustes`} className="notice warn">
+              <UserPlus size={20} aria-hidden />
+              {t.pending_join_requests === 1 ? '1 pessoa pediu para entrar no apartamento' : `${t.pending_join_requests} pessoas pediram para entrar no apartamento`}
+            </Link>
+          )}
           {t.pending_swaps_for_me > 0 && (
             <Link to={`${base}/trocas`} className="notice warn">
               <ArrowLeftRight size={20} aria-hidden />

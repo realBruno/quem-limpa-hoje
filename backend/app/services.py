@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from .models import (
     Apartment,
+    Role,
     ChecklistItem,
     ChecklistTemplate,
     DutyCheck,
@@ -208,6 +209,22 @@ def unique_invite_code(db: Session) -> str:
         code = generate_invite_code()
         if not db.scalar(select(Apartment.id).where(Apartment.invite_code == code)):
             return code
+
+
+def admit(db: Session, apartment: Apartment, user_id: int, today: date) -> Membership:
+    """Coloca a pessoa no apartamento (nova ou de volta) e nas escalas."""
+    m = db.scalar(
+        select(Membership).where(Membership.apartment_id == apartment.id, Membership.user_id == user_id)
+    )
+    if m is None:
+        m = Membership(user_id=user_id, apartment_id=apartment.id, role=Role.member)
+        db.add(m)
+    else:
+        m.active = True
+        m.role = Role.member
+    db.flush()
+    add_member_to_rules(db, m, today)
+    return m
 
 
 def remove_member(db: Session, membership: Membership, today: date) -> None:

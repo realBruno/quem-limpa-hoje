@@ -14,7 +14,7 @@ import { CSS } from '@dnd-kit/utilities'
 import { ArrowDown, ArrowUp, Copy, GripVertical, Plane, Plus, RefreshCw, Trash2, X } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { api, type Apartment, type Duty, type Member, type Rule, type RuleMode, type Template } from '../api'
+import { api, type Apartment, type Duty, type JoinRequest, type Member, type Rule, type RuleMode, type Template } from '../api'
 import { WEEKDAYS, WEEKDAYS_SHORT, addDays, awayLabel, shortDay } from '../dates'
 import { useApartment, useAptId, useRules } from '../hooks'
 import { Avatar, ErrorBox, Loading, useConfirm, useToast } from '../ui'
@@ -52,7 +52,14 @@ function Invite({ apt }: { apt: Apartment }) {
   return (
     <section className="panel stack">
       <h2>Convidar moradores</h2>
-      <p className="muted small">Quem tiver este código entra no apartamento. Ele muda sozinho quando alguém sai; se vazar, gere um novo.</p>
+      <p className="muted small">
+        {apt.locked
+          ? 'Apartamento trancado: ninguém entra, nem com o código. Destranque em "Apartamento", mais abaixo.'
+          : apt.join_approval
+            ? 'Quem usar este código vira um pedido de entrada, que você aprova aqui em Ajustes.'
+            : 'Quem tiver este código entra no apartamento.'}{' '}
+        Ele muda sozinho quando alguém sai; se vazar, gere um novo.
+      </p>
       <div className="row-between wrap">
         <span className="code">{apt.invite_code}</span>
         <div className="row">
@@ -63,6 +70,40 @@ function Invite({ apt }: { apt: Apartment }) {
             <RefreshCw size={18} />
           </button>
         </div>
+      </div>
+    </section>
+  )
+}
+
+// ---------- Pedidos de entrada ----------
+
+function JoinRequests({ apt }: { apt: Apartment }) {
+  const isAdmin = apt.me.role === 'admin'
+  const list = useQuery({
+    queryKey: ['apt', apt.id, 'requests'],
+    enabled: isAdmin,
+    queryFn: () => api.get<JoinRequest[]>(`/apartments/${apt.id}/requests`),
+  })
+  const approve = useAction((rid) => api.post(`/apartments/${apt.id}/requests/${rid}/approve`), 'Morador aprovado')
+  const decline = useAction((rid) => api.post(`/apartments/${apt.id}/requests/${rid}/decline`), 'Pedido recusado')
+  if (!isAdmin || !list.data?.length) return null
+  return (
+    <section className="panel stack">
+      <h2>Pedidos para entrar</h2>
+      <div className="list">
+        {list.data.map((r) => (
+          <div key={r.id} className="list-row">
+            <Avatar name={r.name} id={r.id} />
+            <div className="grow">
+              <p style={{ fontWeight: 600 }}>{r.name}</p>
+              <p className="muted small">{r.email}</p>
+            </div>
+            <div className="row" style={{ gap: 4 }}>
+              <button className="btn primary sm" disabled={approve.isPending} onClick={() => approve.mutate(r.id)}>Aprovar</button>
+              <button className="btn ghost sm" disabled={decline.isPending} onClick={() => decline.mutate(r.id)}>Recusar</button>
+            </div>
+          </div>
+        ))}
       </div>
     </section>
   )
@@ -736,6 +777,8 @@ function Checklists({ apt, templates }: { apt: Apartment; templates: Template[] 
 function ApartmentSettings({ apt }: { apt: Apartment }) {
   const save = useAction((b) => api.patch(`/apartments/${apt.id}`, b), 'Apartamento atualizado')
   const [anonymous, setAnonymous] = useState(apt.feedback_anonymous)
+  const [approval, setApproval] = useState(apt.join_approval)
+  const [locked, setLocked] = useState(apt.locked)
   if (apt.me.role !== 'admin') return null
   return (
     <form
@@ -743,7 +786,13 @@ function ApartmentSettings({ apt }: { apt: Apartment }) {
       onSubmit={(e) => {
         e.preventDefault()
         const f = new FormData(e.currentTarget)
-        save.mutate({ name: f.get('name'), feedback_anonymous: anonymous, ...(anonymous ? { feedback_publish_hour: Number(f.get('hour')) } : {}) })
+        save.mutate({
+          name: f.get('name'),
+          feedback_anonymous: anonymous,
+          join_approval: approval,
+          locked,
+          ...(anonymous ? { feedback_publish_hour: Number(f.get('hour')) } : {}),
+        })
       }}
     >
       <h2>Apartamento</h2>
@@ -751,6 +800,18 @@ function ApartmentSettings({ apt }: { apt: Apartment }) {
         Nome
         <input className="input" name="name" required maxLength={80} defaultValue={apt.name} />
       </label>
+      <div className="stack" style={{ gap: 6 }}>
+        <span style={{ fontWeight: 600, fontSize: '0.92rem' }}>Quem pode entrar</span>
+        <label className="row small"><input type="checkbox" checked={approval} onChange={(e) => setApproval(e.target.checked)} /> Aprovar pedidos de entrada</label>
+        <label className="row small"><input type="checkbox" checked={locked} onChange={(e) => setLocked(e.target.checked)} /> Trancar apartamento</label>
+        <span className="hint">
+          {locked
+            ? 'Trancado: ninguém entra, nem com o código, até destrancar.'
+            : approval
+              ? 'Quem usar o código vira um pedido, que você aprova ou recusa.'
+              : 'Quem tiver o código entra direto.'}
+        </span>
+      </div>
       <div className="stack" style={{ gap: 6 }}>
         <span style={{ fontWeight: 600, fontSize: '0.92rem' }}>Apontamentos</span>
         <div className="segmented" role="group" aria-label="Tipo de apontamento">
@@ -800,6 +861,7 @@ export default function Settings() {
   return (
     <div className="stack-lg">
       <h1>Ajustes</h1>
+      <JoinRequests apt={apt.data} />
       <Invite apt={apt.data} />
       {rules.data && <MyDays apt={apt.data} rules={rules.data} />}
       <Away apt={apt.data} />

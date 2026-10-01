@@ -1,5 +1,7 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from datetime import timedelta
+
+from .. import clock
 
 from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
@@ -8,7 +10,19 @@ from sqlalchemy.orm import Session
 from ..config import get_settings
 from ..db import get_db
 from ..deps import admin_membership, apartment_today, current_membership, current_user
-from ..models import Absence, Apartment, DutyOverride, Membership, Role, SwapKind, SwapRequest, SwapStatus, User
+from ..models import (
+    Absence,
+    Apartment,
+    DutyOverride,
+    JoinRequest,
+    JoinStatus,
+    Membership,
+    Role,
+    SwapKind,
+    SwapRequest,
+    SwapStatus,
+    User,
+)
 from ..presets import apply_preset
 from ..ratelimit import limiter
 from ..schemas import (
@@ -19,11 +33,14 @@ from ..schemas import (
     ApartmentSummary,
     ApartmentUpdate,
     JoinIn,
+    JoinOut,
+    JoinRequestOut,
+    MyJoinRequestOut,
     MemberOut,
     RoleIn,
 )
 from ..security import normalize_invite_code
-from ..services import add_member_to_rules, remove_member, unique_invite_code
+from ..services import admit, remove_member, unique_invite_code
 from ..views import active_count, admin_count, bad_request
 
 router = APIRouter(prefix="/api/apartments", tags=["apartamentos"])
@@ -75,6 +92,8 @@ def _apartment_out(db: Session, apt: Apartment, me: Membership) -> ApartmentOut:
         timezone=apt.timezone,
         feedback_publish_hour=apt.feedback_publish_hour,
         feedback_anonymous=apt.feedback_anonymous,
+        join_approval=apt.join_approval,
+        locked=apt.locked,
         invite_code=apt.invite_code if me.role == Role.admin else None,
         me=next(m for m in members if m.id == me.id),
         members=members,
@@ -108,6 +127,7 @@ def create_apartment(
         name=data.name,
         timezone=data.timezone,
         feedback_anonymous=data.feedback_anonymous,
+        join_approval=data.join_approval,
         invite_code=unique_invite_code(db),
     )
     db.add(apt)
@@ -120,8 +140,10 @@ def create_apartment(
     return _apartment_out(db, apt, me)
 
 
-@router.post("/join", response_model=ApartmentSummary)
-def join_apartment(data: JoinIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+@router.post("/join", response_model=JoinOut)
+def join_apartment(
+    data: JoinIn, response: Response, user: User = Depends(current_user), db: Session = Depends(get_db)
+):
     s = get_settings()
     # Limita tentativas por usuário: impede adivinhar códigos por força bruta
     if not limiter.hit(f"join:{user.id}", s.join_attempts_per_window, s.rate_window_seconds):
@@ -134,24 +156,70 @@ def join_apartment(data: JoinIn, user: User = Depends(current_user), db: Session
     )
     if m is not None and m.active:
         raise HTTPException(status.HTTP_409_CONFLICT, "Você já está nesse apartamento.")
-    if m is None:
-        m = Membership(user_id=user.id, apartment_id=apt.id, role=Role.member)
-        db.add(m)
-    else:
-        m.active = True
-        m.role = Role.member
-    db.flush()
-    add_member_to_rules(db, m, apartment_today(apt))
+    if apt.locked:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Este apartamento não está aceitando novos moradores.")
+    if apt.join_approval:
+        limiter.reset(f"join:{user.id}")
+        return _request_to_join(db, apt, user, response)
+    m = admit(db, apt, user.id, apartment_today(apt))
     try:
         db.commit()
     except IntegrityError as e:  # duas requisições simultâneas
         db.rollback()
         raise HTTPException(status.HTTP_409_CONFLICT, "Você já está nesse apartamento.") from e
     limiter.reset(f"join:{user.id}")
+    return JoinOut(status="joined", apartment_name=apt.name, apartment=_summary(db, apt, m))
+
+
+def _summary(db: Session, apt: Apartment, m: Membership) -> ApartmentSummary:
     n = db.scalar(
         select(func.count()).where(Membership.apartment_id == apt.id, Membership.active.is_(True))
     )
     return ApartmentSummary(id=apt.public_id, name=apt.name, role=m.role, members=n)
+
+
+REQUEST_COOLDOWN = timedelta(hours=24)
+
+
+def _request_to_join(db: Session, apt: Apartment, user: User, response: Response) -> JoinOut:
+    """Cria (ou mantém) o pedido de entrada. Recusado há menos de 24h: espera."""
+    last = db.scalar(
+        select(JoinRequest)
+        .where(JoinRequest.apartment_id == apt.id, JoinRequest.user_id == user.id)
+        .order_by(JoinRequest.created_at.desc(), JoinRequest.id.desc())
+    )
+    if last is not None and last.status == JoinStatus.declined and last.resolved_at is not None:
+        if clock.utcnow_naive() - last.resolved_at < REQUEST_COOLDOWN:
+            raise HTTPException(
+                status.HTTP_429_TOO_MANY_REQUESTS,
+                "Seu pedido foi recusado há pouco. Fale com quem administra o apartamento ou tente de novo amanhã.",
+            )
+    if last is None or last.status != JoinStatus.pending:
+        db.add(JoinRequest(apartment_id=apt.id, user_id=user.id))
+        db.commit()
+    response.status_code = status.HTTP_202_ACCEPTED
+    return JoinOut(status="pending", apartment_name=apt.name)
+
+
+@router.get("/requests/mine", response_model=list[MyJoinRequestOut])
+def my_requests(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Pedidos de entrada meus que ainda esperam aprovação."""
+    rows = db.scalars(
+        select(JoinRequest)
+        .where(JoinRequest.user_id == user.id, JoinRequest.status == JoinStatus.pending)
+        .order_by(JoinRequest.created_at)
+    )
+    return [MyJoinRequestOut(id=r.id, apartment_name=r.apartment.name, created_at=r.created_at) for r in rows]
+
+
+@router.delete("/requests/mine/{request_id}", status_code=status.HTTP_204_NO_CONTENT)
+def cancel_my_request(request_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    r = db.get(JoinRequest, request_id)
+    if r is None or r.user_id != user.id or r.status != JoinStatus.pending:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Pedido não encontrado.")
+    r.status = JoinStatus.cancelled
+    r.resolved_at = clock.utcnow_naive()
+    db.commit()
 
 
 @router.get("/{apartment_id}", response_model=ApartmentOut)
@@ -286,5 +354,46 @@ def end_absence(
         db.delete(ab)
     else:
         ab.end_date = today - timedelta(days=1)  # o que passou fica como foi
+    db.commit()
+    return _apartment_out(db, me.apartment, me)
+
+
+# ---------- Pedidos de entrada (admin) ----------
+
+
+def _pending(db: Session, me: Membership, request_id: int) -> JoinRequest:
+    r = db.get(JoinRequest, request_id)
+    if r is None or r.apartment_id != me.apartment_id or r.status != JoinStatus.pending:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Pedido não encontrado.")
+    return r
+
+
+@router.get("/{apartment_id}/requests", response_model=list[JoinRequestOut])
+def list_requests(me: Membership = Depends(admin_membership), db: Session = Depends(get_db)):
+    rows = db.scalars(
+        select(JoinRequest)
+        .where(JoinRequest.apartment_id == me.apartment_id, JoinRequest.status == JoinStatus.pending)
+        .order_by(JoinRequest.created_at)
+    )
+    return [JoinRequestOut(id=r.id, name=r.user.name, email=r.user.email, created_at=r.created_at) for r in rows]
+
+
+@router.post("/{apartment_id}/requests/{request_id}/approve", response_model=ApartmentOut)
+def approve_request(request_id: int, me: Membership = Depends(admin_membership), db: Session = Depends(get_db)):
+    r = _pending(db, me, request_id)
+    admit(db, me.apartment, r.user_id, apartment_today(me.apartment))
+    r.status = JoinStatus.approved
+    r.resolved_at = clock.utcnow_naive()
+    r.resolved_by_id = me.id
+    db.commit()
+    return _apartment_out(db, me.apartment, me)
+
+
+@router.post("/{apartment_id}/requests/{request_id}/decline", response_model=ApartmentOut)
+def decline_request(request_id: int, me: Membership = Depends(admin_membership), db: Session = Depends(get_db)):
+    r = _pending(db, me, request_id)
+    r.status = JoinStatus.declined
+    r.resolved_at = clock.utcnow_naive()
+    r.resolved_by_id = me.id
     db.commit()
     return _apartment_out(db, me.apartment, me)
