@@ -16,7 +16,7 @@ Escala de limpeza para apartamentos compartilhados (repúblicas, residência est
 - **Mudar o dia só numa semana**: quem está na vez passa a limpeza para um dia livre da mesma semana (ex.: da quarta para a terça, que não é de ninguém). Na semana seguinte volta ao normal.
 - **Ausências (viagem)**: o morador, ou o admin por ele, marca um período fora. Os dias dele saem da escala e os revezamentos giram entre quem ficou; na volta, ele entra de novo nos ciclos sozinho, sem precisar sair do apartamento.
 - **Ajuste manual do admin** num dia específico (passar para outra pessoa, cancelar num feriado).
-- Modelo pronto "república", baseado no cronograma original do apartamento, ou começar do zero.
+- **Modelo pronto** para começar (limpeza da semana com um dia para cada um, faxina de fim de semana e banheiro em revezamento) ou começar do zero.
 
 ## Rodar com Docker
 
@@ -133,7 +133,7 @@ backend/
     models.py       modelo de dados
     scheduling.py   motor de escala (funções puras)
     services.py     versões de regra, entrada e saída de moradores
-    presets.py      modelo "república"
+    presets.py      modelo pronto
     routers/        auth, apartamentos, checklists, regras, escala, trocas, apontamentos
   alembic/          migrações
   tests/            testes do motor e da API

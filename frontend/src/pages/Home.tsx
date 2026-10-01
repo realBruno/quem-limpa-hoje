@@ -5,11 +5,20 @@ import { Link, useNavigate } from 'react-router-dom'
 import { api, type Apartment, type ApartmentSummary, type User } from '../api'
 import { ErrorBox, Loading, useToast } from '../ui'
 
+/** Fuso horário do navegador (ex.: "America/Manaus"), para a escala virar o dia na hora certa. */
+function browserTimezone(): string | undefined {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || undefined
+  } catch {
+    return undefined
+  }
+}
+
 export default function Home({ user }: { user: User }) {
   const qc = useQueryClient()
   const navigate = useNavigate()
   const apts = useQuery({ queryKey: ['apartments'], queryFn: () => api.get<ApartmentSummary[]>('/apartments') })
-  const [preset, setPreset] = useState<'republica' | 'vazio'>('republica')
+  const [preset, setPreset] = useState<'pronto' | 'vazio'>('pronto')
 
   const join = useMutation({
     mutationFn: (code: string) => api.post<ApartmentSummary>('/apartments/join', { code }),
@@ -19,7 +28,7 @@ export default function Home({ user }: { user: User }) {
     },
   })
   const create = useMutation({
-    mutationFn: (name: string) => api.post<Apartment>('/apartments', { name, preset }),
+    mutationFn: (name: string) => api.post<Apartment>('/apartments', { name, preset, timezone: browserTimezone() }),
     onSuccess: (a) => {
       qc.invalidateQueries({ queryKey: ['apartments'] })
       navigate(`/a/${a.id}/ajustes`)
@@ -97,12 +106,12 @@ export default function Home({ user }: { user: User }) {
         <div className="stack" style={{ gap: 8 }}>
           <span style={{ fontWeight: 600, fontSize: '0.92rem' }}>Como começar</span>
           <div className="segmented" role="group">
-            <button type="button" aria-pressed={preset === 'republica'} onClick={() => setPreset('republica')}>Modelo pronto</button>
+            <button type="button" aria-pressed={preset === 'pronto'} onClick={() => setPreset('pronto')}>Modelo pronto</button>
             <button type="button" aria-pressed={preset === 'vazio'} onClick={() => setPreset('vazio')}>Do zero</button>
           </div>
           <p className="hint">
-            {preset === 'republica'
-              ? 'Cada um escolhe um dia útil, o fim de semana gira entre todos e o banheiro de quarta fica com quem pega o fim de semana seguinte. Dá para mudar tudo depois.'
+            {preset === 'pronto'
+              ? 'Três tarefas para começar: limpeza da semana (cada pessoa escolhe o seu dia), faxina de fim de semana e banheiro uma vez por semana, as duas em revezamento. Dá para mudar tudo depois.'
               : 'Você cria os checklists e as regras da escala do seu jeito.'}
           </p>
         </div>

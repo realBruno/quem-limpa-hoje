@@ -70,7 +70,7 @@ export default function Auth() {
             )}
             <label className="field">
               E-mail
-              <input className="input" name="email" type="email" required autoComplete="email" placeholder="voce@ufba.br" />
+              <input className="input" name="email" type="email" required autoComplete="email" placeholder="voce@email.com" />
             </label>
             {mode !== 'forgot' && (
               <label className="field">

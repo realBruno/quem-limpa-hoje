@@ -45,7 +45,7 @@ def main() -> None:
         db.add(m)
         db.flush()
         if i == 0:
-            apply_preset(db, "republica", apt.id, m, today)
+            apply_preset(db, "pronto", apt.id, m, today)
         else:
             add_member_to_rules(db, m, today)
         memberships.append(m)
