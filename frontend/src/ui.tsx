@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import type { Duty } from './api'
 import { WEEKDAYS_SHORT, ddmm, relative, shortDay, weekday } from './dates'
@@ -143,3 +143,67 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 }
 
 export const useToast = () => useContext(ToastCtx)
+
+// ---------- Confirmação ----------
+// Substitui o window.confirm: mesmo visual do app, tema escuro, teclado e leitor de tela.
+
+type ConfirmOptions = {
+  title: string
+  message?: string
+  confirmText?: string
+  danger?: boolean
+}
+type Pending = ConfirmOptions & { resolve: (ok: boolean) => void }
+
+const ConfirmCtx = createContext<(opts: ConfirmOptions) => Promise<boolean>>(async () => false)
+
+export function ConfirmProvider({ children }: { children: ReactNode }) {
+  const [pending, setPending] = useState<Pending | null>(null)
+  const dialog = useRef<HTMLDialogElement>(null)
+
+  const ask = useCallback(
+    (opts: ConfirmOptions) => new Promise<boolean>((resolve) => setPending({ ...opts, resolve })),
+    [],
+  )
+
+  useEffect(() => {
+    if (pending && !dialog.current?.open) dialog.current?.showModal()
+  }, [pending])
+
+  function close(ok: boolean) {
+    pending?.resolve(ok)
+    setPending(null)
+    dialog.current?.close()
+  }
+
+  return (
+    <ConfirmCtx.Provider value={ask}>
+      {children}
+      <dialog
+        ref={dialog}
+        className="dialog"
+        role="alertdialog"
+        aria-labelledby="confirm-title"
+        aria-describedby={pending?.message ? 'confirm-message' : undefined}
+        onCancel={(e) => { e.preventDefault(); close(false) }}
+        onClick={(e) => { if (e.target === dialog.current) close(false) }}
+      >
+        {pending && (
+          <div className="stack">
+            <h2 id="confirm-title">{pending.title}</h2>
+            {pending.message && <p id="confirm-message" className="muted">{pending.message}</p>}
+            <div className="row" style={{ justifyContent: 'flex-end' }}>
+              <button type="button" className="btn ghost" onClick={() => close(false)} autoFocus>Cancelar</button>
+              <button type="button" className={`btn ${pending.danger ? 'danger-solid' : 'primary'}`} onClick={() => close(true)}>
+                {pending.confirmText ?? 'Confirmar'}
+              </button>
+            </div>
+          </div>
+        )}
+      </dialog>
+    </ConfirmCtx.Provider>
+  )
+}
+
+/** const ask = useConfirm(); if (await ask({ title: 'Remover?', danger: true })) ... */
+export const useConfirm = () => useContext(ConfirmCtx)
