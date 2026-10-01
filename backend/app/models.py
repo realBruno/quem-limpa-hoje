@@ -123,6 +123,22 @@ class Membership(Base):
     apartment: Mapped[Apartment] = relationship(back_populates="memberships")
 
 
+class Absence(Base):
+    """Período em que o morador está fora (viagem, férias).
+
+    Ele continua no apartamento, mas sai dos ciclos: os rodízios recalculam
+    entre os outros e o dia fixo dele não acontece. end_date nulo = até voltar.
+    """
+
+    __tablename__ = "absences"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    membership_id: Mapped[int] = mapped_column(ForeignKey("memberships.id"), index=True)
+    start_date: Mapped[dt.date] = mapped_column(Date)
+    end_date: Mapped[dt.date | None] = mapped_column(Date, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
 class ChecklistTemplate(Base):
     __tablename__ = "checklist_templates"
 

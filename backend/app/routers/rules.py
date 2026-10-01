@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 from ..db import get_db
 from ..deps import admin_membership, apartment_today, current_membership
 from ..models import ChecklistTemplate, Membership, RuleMode, RuleSlot, ScheduleRule
-from ..scheduling import base_assignee, monday_of, occurrence_dates
+from ..scheduling import Away, base_assignee, load_away, monday_of, never_away, occurrence_dates
 from ..schemas import CurrentPersonIn, MyDayIn, RuleIn, RuleOut, RuleUpdate, SlotIn, SlotOut
 from ..services import SlotSpec, current_rules, set_current_person, update_rule
 from ..views import active_member, bad_request, get_rule, member_names
@@ -14,9 +14,14 @@ from ..views import active_member, bad_request, get_rule, member_names
 router = APIRouter(prefix="/api/apartments/{apartment_id}/rules", tags=["regras"])
 
 
-def _out(rule: ScheduleRule, names: dict[int, str], today) -> RuleOut:
-    nxt = next(iter(occurrence_dates(rule, today, today + timedelta(days=120))), None)
-    who = base_assignee(rule, nxt) if nxt else None
+def _out(rule: ScheduleRule, names: dict[int, str], today, away: Away = never_away) -> RuleOut:
+    # Próxima ocorrência que acontece (pula dias de quem está fora)
+    nxt, who = None, None
+    for d in occurrence_dates(rule, today, today + timedelta(days=120)):
+        who = base_assignee(rule, d, away)
+        if who is not None or not rule.slots:
+            nxt = d
+            break
     return RuleOut(
         id=rule.id,
         name=rule.name,
@@ -65,7 +70,7 @@ def _validate(db: Session, apartment_id: int, mode: RuleMode, template_id: int |
 def list_rules(me: Membership = Depends(current_membership), db: Session = Depends(get_db)):
     today = apartment_today(me.apartment)
     names = member_names(db, me.apartment_id)
-    return [_out(r, names, today) for r in current_rules(db, me.apartment_id, today)]
+    return [_out(r, names, today, load_away(db, me.apartment_id)) for r in current_rules(db, me.apartment_id, today)]
 
 
 @router.post("", response_model=RuleOut, status_code=status.HTTP_201_CREATED)
@@ -97,7 +102,7 @@ def create_rule(data: RuleIn, me: Membership = Depends(admin_membership), db: Se
     ]
     db.add(rule)
     db.commit()
-    return _out(rule, member_names(db, me.apartment_id), today)
+    return _out(rule, member_names(db, me.apartment_id), today, load_away(db, me.apartment_id))
 
 
 @router.patch("/{rule_id}", response_model=RuleOut)
@@ -123,7 +128,7 @@ def patch_rule(
         ]
     new = update_rule(db, rule, today, changes=changes, slots=slots)
     db.commit()
-    return _out(new, member_names(db, me.apartment_id), today)
+    return _out(new, member_names(db, me.apartment_id), today, load_away(db, me.apartment_id))
 
 
 @router.delete("/{rule_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -161,7 +166,7 @@ def pick_my_day(
         slots.append(SlotSpec(me.id, data.weekday))
     new = update_rule(db, rule, today, slots=slots)
     db.commit()
-    return _out(new, member_names(db, me.apartment_id), today)
+    return _out(new, member_names(db, me.apartment_id), today, load_away(db, me.apartment_id))
 
 
 @router.post("/{rule_id}/current-person", response_model=RuleOut)
@@ -180,4 +185,4 @@ def current_person(
     except ValueError as e:
         raise bad_request(str(e)) from e
     db.commit()
-    return _out(new, member_names(db, me.apartment_id), today)
+    return _out(new, member_names(db, me.apartment_id), today, load_away(db, me.apartment_id))

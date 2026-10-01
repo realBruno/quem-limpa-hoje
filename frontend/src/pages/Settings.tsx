@@ -1,9 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowDown, ArrowUp, Copy, Plus, RefreshCw, Trash2, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, Copy, Plane, Plus, RefreshCw, Trash2, X } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api, type Apartment, type Member, type Rule, type RuleMode, type Template } from '../api'
-import { WEEKDAYS, WEEKDAYS_SHORT, shortDay } from '../dates'
+import { WEEKDAYS, WEEKDAYS_SHORT, awayLabel, shortDay } from '../dates'
 import { useApartment, useAptId, useRules } from '../hooks'
 import { Avatar, ErrorBox, Loading, useToast } from '../ui'
 
@@ -40,7 +40,7 @@ function Invite({ apt }: { apt: Apartment }) {
   return (
     <section className="panel stack">
       <h2>Convidar moradores</h2>
-      <p className="muted small">Quem tiver este código entra no apartamento. Se alguém sair ou o código vazar, gere um novo.</p>
+      <p className="muted small">Quem tiver este código entra no apartamento. Ele muda sozinho quando alguém sai; se vazar, gere um novo.</p>
       <div className="row-between wrap">
         <span className="code">{apt.invite_code}</span>
         <div className="row">
@@ -99,10 +99,75 @@ function MyDays({ apt, rules }: { apt: Apartment; rules: Rule[] }) {
   )
 }
 
+// ---------- Ausências ----------
+
+function AbsenceForm({ apt, member, onDone }: { apt: Apartment; member: Member; onDone?: () => void }) {
+  const [open, setOpen] = useState(false)
+  const add = useAction((body) => api.post(`/apartments/${apt.id}/members/${member.id}/absences`, body), 'Ausência marcada')
+  const remove = useAction((aid) => api.del(`/apartments/${apt.id}/members/${member.id}/absences/${aid}`), 'Pronto')
+
+  function submit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault()
+    const form = new FormData(e.currentTarget)
+    const end = form.get('open') ? null : String(form.get('end') || '') || null
+    add.mutate({ start: String(form.get('start')), end }, { onSuccess: () => { setOpen(false); onDone?.() } })
+  }
+
+  return (
+    <div className="stack" style={{ gap: 8 }}>
+      {member.absences.map((a) => (
+        <div key={a.id} className="row-between wrap">
+          <span className="badge soft"><Plane size={12} aria-hidden /> {awayLabel(a, apt.today)}</span>
+          <button type="button" className="btn ghost sm" disabled={remove.isPending} onClick={() => remove.mutate(a.id)}>
+            {a.start > apt.today ? 'Cancelar' : 'Já voltou'}
+          </button>
+        </div>
+      ))}
+      {open ? (
+        <form className="stack" style={{ gap: 8 }} onSubmit={submit}>
+          <div className="row wrap" style={{ alignItems: 'flex-end' }}>
+            <label className="field grow">
+              Sai em
+              <input className="input" name="start" type="date" required min={apt.today} defaultValue={apt.today} />
+            </label>
+            <label className="field grow">
+              Volta em
+              <input className="input" name="end" type="date" min={apt.today} />
+            </label>
+          </div>
+          <label className="row small"><input type="checkbox" name="open" /> Ainda não sei quando volta</label>
+          <div className="row">
+            <button className="btn primary sm" disabled={add.isPending}>Marcar ausência</button>
+            <button type="button" className="btn ghost sm" onClick={() => setOpen(false)}>Cancelar</button>
+          </div>
+        </form>
+      ) : (
+        <button type="button" className="btn sm" onClick={() => setOpen(true)}>
+          <Plane size={16} aria-hidden /> {member.id === apt.me.id ? 'Vou ficar fora' : `Suspender ${member.name}`}
+        </button>
+      )}
+    </div>
+  )
+}
+
+function Away({ apt }: { apt: Apartment }) {
+  return (
+    <section className="panel stack">
+      <h2>Vai viajar?</h2>
+      <p className="muted small">
+        Enquanto você estiver fora, seus dias saem da escala e os revezamentos passam a girar entre quem ficou.
+        Você continua no apartamento e volta para os ciclos sozinho no dia da volta.
+      </p>
+      <AbsenceForm apt={apt} member={apt.me} />
+    </section>
+  )
+}
+
 // ---------- Moradores ----------
 
 function Members({ apt }: { apt: Apartment }) {
   const isAdmin = apt.me.role === 'admin'
+  const [suspending, setSuspending] = useState<number | null>(null)
   const setRole = useAction((b) => {
     const { m, role } = b as { m: number; role: string }
     return api.put(`/apartments/${apt.id}/members/${m}/role`, { role })
@@ -123,9 +188,19 @@ function Members({ apt }: { apt: Apartment }) {
                   ? `Cobriu ${m.covered_for_others}, foi coberto ${m.was_covered}`
                   : 'Nenhuma cobertura ainda'}
               </p>
+              {m.absences.length > 0 && <p className="small">{m.absences.map((a) => awayLabel(a, apt.today)).join('; ')}</p>}
+              {suspending === m.id && <div style={{ marginTop: 8 }}><AbsenceForm apt={apt} member={m} onDone={() => setSuspending(null)} /></div>}
             </div>
             {isAdmin && m.id !== apt.me.id && (
               <div className="row" style={{ gap: 4 }}>
+                <button
+                  className="icon-btn"
+                  aria-label={`Ausências de ${m.name}`}
+                  aria-pressed={suspending === m.id}
+                  onClick={() => setSuspending(suspending === m.id ? null : m.id)}
+                >
+                  <Plane size={16} />
+                </button>
                 <button className="btn ghost sm" onClick={() => setRole.mutate({ m: m.id, role: m.role === 'admin' ? 'member' : 'admin' })}>
                   {m.role === 'admin' ? 'Tirar admin' : 'Tornar admin'}
                 </button>
@@ -550,6 +625,7 @@ export default function Settings() {
       <h1>Ajustes</h1>
       <Invite apt={apt.data} />
       {rules.data && <MyDays apt={apt.data} rules={rules.data} />}
+      <Away apt={apt.data} />
       <Members apt={apt.data} />
       <Rules apt={apt.data} templates={templates.data} />
       <Checklists apt={apt.data} templates={templates.data} />

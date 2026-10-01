@@ -13,6 +13,8 @@ Escala de limpeza para apartamentos compartilhados (repúblicas, residência est
 - **Checklist por dia de limpeza**: quem está na vez vai marcando os itens, e todos veem o progresso.
 - **Trocas**: pedir que alguém cubra o seu dia (para uma pessoa ou aberto para a casa) ou trocar de dia com alguém, com motivo opcional. O app registra quem cobriu quem.
 - **Apontamentos anônimos** sobre uma limpeza ou um item específico, com resposta de quem estava na vez e moderação pelo admin.
+- **Mudar o dia só numa semana**: quem está na vez passa a limpeza para um dia livre da mesma semana (ex.: da quarta para a terça, que não é de ninguém). Na semana seguinte volta ao normal.
+- **Ausências (viagem)**: o morador, ou o admin por ele, marca um período fora. Os dias dele saem da escala e os revezamentos giram entre quem ficou; na volta, ele entra de novo nos ciclos sozinho, sem precisar sair do apartamento.
 - **Ajuste manual do admin** num dia específico (passar para outra pessoa, cancelar num feriado).
 - Modelo pronto "república", baseado no cronograma original do apartamento, ou começar do zero.
 
