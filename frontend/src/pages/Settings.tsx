@@ -507,7 +507,12 @@ function WhoIsNext({ apt, rule, rules }: { apt: Apartment; rule: Rule; rules: Ru
       <div className="row">
         <select className="input grow" value={who} onChange={(e) => setWho(e.target.value)}>
           <option value="" disabled>Escolha</option>
-          {rule.slots.map((s) => <option key={s.membership_id} value={s.membership_id}>{s.name}</option>)}
+          {rule.slots.map((s) => {
+            // Quem está fora na próxima vez não pode ser escolhido
+            const member = apt.members.find((m) => m.id === s.membership_id)
+            const away = !!rule.next_date && !!member?.absences.some((a) => a.start <= rule.next_date! && (!a.end || rule.next_date! <= a.end))
+            return <option key={s.membership_id} value={s.membership_id} disabled={away}>{s.name}{away ? ' (fora)' : ''}</option>
+          })}
         </select>
         <button type="button" className="btn sm" disabled={!who || go.isPending} onClick={() => go.mutate()}>Ajustar</button>
       </div>
