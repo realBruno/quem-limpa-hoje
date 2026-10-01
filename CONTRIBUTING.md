@@ -1,6 +1,6 @@
 # Como contribuir
 
-Todo trabalho começa num **card** do [board](https://github.com/users/realBruno/projects) e vira uma branch com o número dele.
+Todo trabalho começa num **card** do [board](https://github.com/users/realBruno/projects/6) e vira uma branch com o número dele.
 
 ## Board
 
