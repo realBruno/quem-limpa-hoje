@@ -7,6 +7,7 @@ from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session
 
 from .models import (
+    Apartment,
     ChecklistItem,
     ChecklistTemplate,
     DutyCheck,
@@ -21,6 +22,7 @@ from .models import (
     SwapStatus,
 )
 from .scheduling import base_assignee, occurrence_dates
+from .security import generate_invite_code
 
 RULE_FIELDS = (
     "name",
@@ -182,9 +184,21 @@ def add_member_to_rules(db: Session, membership: Membership, today: date) -> Non
         update_rule(db, rule, today, slots=slots)
 
 
+def unique_invite_code(db: Session) -> str:
+    while True:
+        code = generate_invite_code()
+        if not db.scalar(select(Apartment.id).where(Apartment.invite_code == code)):
+            return code
+
+
 def remove_member(db: Session, membership: Membership, today: date) -> None:
-    """Desativa o membro, tira das escalas daqui para frente e cancela pendências."""
+    """Desativa o membro, tira das escalas daqui para frente e cancela pendências.
+
+    Também troca o código de convite: quem saiu (por conta própria, removido ou
+    excluindo a conta) conhece o código e, sem trocar, entraria de novo na hora.
+    """
     membership.active = False
+    membership.apartment.invite_code = unique_invite_code(db)
     for rule in current_rules(db, membership.apartment_id, today):
         if any(s.membership_id == membership.id for s in rule.slots):
             slots = [

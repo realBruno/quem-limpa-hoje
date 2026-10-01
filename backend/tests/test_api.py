@@ -477,6 +477,14 @@ def test_removed_member_cannot_rejoin_with_old_code(republica):
     assert p["Bob"].post("/api/apartments/join", json={"code": new}).status_code == 200
 
 
+def test_leaving_changes_invite_code(republica):
+    base, p = republica["base"], republica["people"]
+    old = republica["apt"]["invite_code"]
+    assert p["Bob"].post(f"{base}/leave").status_code == 204
+    assert p["Bob"].post("/api/apartments/join", json={"code": old}).status_code == 404
+    assert p["Aline"].get(base).json()["invite_code"] != old
+
+
 def test_last_admin_cannot_leave_without_successor(republica):
     base, p = republica["base"], republica["people"]
     assert p["Aline"].post(f"{base}/leave").status_code == 400
