@@ -13,14 +13,24 @@ from .config import get_settings
 
 log = logging.getLogger("qlh.mail")
 
+# Domínios reservados para testes e exemplos (RFC 2606/6761): nunca são de ninguém
+_RESERVED = ("example.com", "example.org", "example.net")
+_RESERVED_TLDS = (".example", ".test", ".invalid", ".localhost")
+
+
+def is_reserved(address: str) -> bool:
+    domain = address.rsplit("@", 1)[-1].lower()
+    return domain in _RESERVED or domain.endswith(_RESERVED_TLDS)
+
 
 def send(to: str, subject: str, body: str) -> None:
     s = get_settings()
-    if not s.smtp_host:
+    if not s.smtp_host or is_reserved(to):
+        why = "endereço de teste" if s.smtp_host else "SMTP não configurado"
         if s.cookie_secure:
-            log.warning("SMTP não configurado: e-mail \"%s\" não foi enviado.", subject)
+            log.warning("%s: e-mail \"%s\" não foi enviado.", why, subject)
         else:
-            log.warning("SMTP não configurado. E-mail para %s:\n%s\n\n%s", to, subject, body)
+            log.warning("%s. E-mail para %s:\n%s\n\n%s", why, to, subject, body)
         return
 
     msg = EmailMessage()

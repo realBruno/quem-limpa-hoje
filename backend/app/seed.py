@@ -21,7 +21,8 @@ PEOPLE = [("Matheus", 0), ("Stênio", 1), ("João Vitor", 3), ("Gilvaldo", 4)]
 
 def main() -> None:
     db = SessionLocal()
-    if db.scalar(select(User).where(User.email == "matheus@demo.com")):
+    # @demo.com era o domínio antigo das contas de demonstração
+    if db.scalar(select(User).where(User.email.in_(["matheus@example.com", "matheus@demo.com"]))):
         print("Os dados de demonstração já existem.")
         return
 
@@ -33,7 +34,8 @@ def main() -> None:
     memberships = []
     for i, (name, _) in enumerate(PEOPLE):
         first = unicodedata.normalize("NFKD", name.split()[0].lower())
-        email = "".join(c for c in first if c.isascii()) + "@demo.com"
+        # example.com é reservado: nunca recebe e-mail de verdade
+        email = "".join(c for c in first if c.isascii()) + "@example.com"
         user = User(
             name=name, email=email, password_hash=hash_password(PASSWORD), email_verified_at=clock.utcnow_naive()
         )
@@ -60,7 +62,7 @@ def main() -> None:
 
     db.commit()
     print(f"Apartamento criado. Código de convite: {apt.invite_code}")
-    print("Logins: matheus@demo.com, stenio@demo.com, joao@demo.com, gilvaldo@demo.com")
+    print("Logins: matheus@example.com, stenio@example.com, joao@example.com, gilvaldo@example.com")
     print(f"Senha de todos: {PASSWORD}")
 
 

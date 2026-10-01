@@ -112,3 +112,24 @@ def test_mailer_without_smtp_logs_link_only_in_development(monkeypatch, caplog):
     mailer.send("x@ufba.br", "Assunto", "link secreto")
     assert "link secreto" not in caplog.text
     assert "não foi enviado" in caplog.text
+
+
+def test_reserved_domains_never_reach_smtp(monkeypatch, caplog):
+    import smtplib
+
+    from app import mailer
+    from app.config import get_settings
+
+    s = get_settings()
+    monkeypatch.setattr(s, "smtp_host", "smtp.exemplo.com.br")
+    monkeypatch.setattr(s, "cookie_secure", False)
+
+    def boom(*args, **kwargs):
+        raise AssertionError("não deveria conectar no SMTP")
+
+    monkeypatch.setattr(smtplib, "SMTP", boom)
+    monkeypatch.setattr(smtplib, "SMTP_SSL", boom)
+    for to in ("matheus@example.com", "x@EXAMPLE.org", "a@algo.test", "excluida-1@conta-excluida.invalid"):
+        mailer.send(to, "Assunto", "corpo")
+    assert "endereço de teste" in caplog.text
+    assert mailer.is_reserved("bruno@ufba.br") is False

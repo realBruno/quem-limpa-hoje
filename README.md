@@ -26,7 +26,7 @@ docker compose up -d --build
 docker compose exec api python -m app.seed   # opcional: dados de demonstração
 ```
 
-Abra http://localhost:8080. Com os dados de demonstração, entre com `matheus@demo.com` (admin), `stenio@demo.com`, `joao@demo.com` ou `gilvaldo@demo.com`, todos com a senha `senha-demo-123`.
+Abra http://localhost:8080. Com os dados de demonstração, entre com `matheus@example.com` (admin), `stenio@example.com`, `joao@example.com` ou `gilvaldo@example.com`, todos com a senha `senha-demo-123`.
 
 ## Rodar em desenvolvimento
 
