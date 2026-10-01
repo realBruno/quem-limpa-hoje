@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import type { Duty } from './api'
-import { WEEKDAYS_SHORT, ddmm, relative, weekday } from './dates'
+import { WEEKDAYS_SHORT, ddmm, relative, shortDay, weekday } from './dates'
 
 // ---------- Avatar ----------
 
@@ -72,6 +72,7 @@ export function ProgressBar({ done, total }: { done: number; total: number }) {
 }
 
 export function DutyStatus({ duty, today }: { duty: Duty; today: string }) {
+  if (duty.moved_to) return <span className="badge anon">Mudou para {shortDay(duty.moved_to)}</span>
   if (duty.cancelled) return <span className="badge anon">Cancelado</span>
   if (duty.total && duty.checked >= duty.total) return <span className="badge done">Feito</span>
   if (duty.end_date < today) return <span className="badge late">{duty.checked ? `${duty.checked}/${duty.total}` : 'Não marcado'}</span>
@@ -102,6 +103,7 @@ export function DutyRow({ duty, today, base, showDate = true }: { duty: Duty; to
         <span className="muted small" style={{ display: 'block' }}>
           {duty.rule_name}
           {duty.reassigned && duty.original_assignee ? `, no lugar de ${duty.original_assignee.name}` : ''}
+          {duty.moved_from ? `, mudou de ${shortDay(duty.moved_from)}` : ''}
         </span>
       </span>
       <DutyStatus duty={duty} today={today} />

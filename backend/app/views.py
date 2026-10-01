@@ -42,6 +42,8 @@ def duty_out(d: Duty, names: dict[int, str], me: Membership) -> DutyOut:
         checked=d.checked,
         total=d.total,
         is_mine=d.membership_id == me.id and not d.cancelled,
+        moved_to=d.moved_to,
+        moved_from=d.moved_from,
     )
 
 

@@ -9,6 +9,7 @@ from ..db import get_db
 from ..deps import admin_membership, apartment_today, current_membership
 from ..models import (
     ChecklistItem,
+    Role,
     DutyCheck,
     DutyOverride,
     Feedback,
@@ -16,8 +17,8 @@ from ..models import (
     SwapRequest,
     SwapStatus,
 )
-from ..scheduling import Duty, compute_schedule, get_duty
-from ..schemas import CheckIn, DutyDetailOut, DutyItemOut, DutyOut, OverrideIn, TodayOut
+from ..scheduling import Duty, compute_schedule, get_duty, move_options
+from ..schemas import CheckIn, DutyDetailOut, DutyItemOut, DutyOut, MoveIn, OverrideIn, TodayOut
 from ..views import active_count, active_member, bad_request, duty_out, get_rule, member_names
 from .feedback import about_id, feedback_out
 
@@ -46,6 +47,28 @@ def can_give_feedback(duty: Duty, me: Membership, today: date, members: int) -> 
         and not duty.cancelled
         and duty.date <= today <= duty.end_date + timedelta(days=FEEDBACK_WINDOW_DAYS)
     )
+
+
+def can_move(duty: Duty, me: Membership, today: date) -> bool:
+    """Quem está na vez (ou o admin) muda o dia, antes de começar a limpeza."""
+    origin = duty.moved_from or duty.date
+    return (
+        (duty.membership_id == me.id or me.role == Role.admin)
+        and not duty.cancelled
+        and not (duty.moved_from and duty.reassigned)  # já trocado/coberto no dia novo
+        and duty.checked == 0
+        and min(origin, duty.date) >= today
+    )
+
+
+def _options_with_undo(db: Session, duty: Duty, me: Membership, today: date) -> list[date]:
+    """Dias para onde dá para mudar; num dia já mudado, inclui voltar para a data original."""
+    if not can_move(duty, me, today):
+        return []
+    options = move_options(db, duty, today)
+    if duty.moved_from is not None:
+        options = sorted([*options, duty.moved_from])
+    return options
 
 
 def ensure_not_past(duty: Duty, today: date) -> None:
@@ -160,6 +183,7 @@ def duty_detail(
         can_check=can_check(duty, me, today),
         can_give_feedback=can_give_feedback(duty, me, today, active_count(db, me.apartment_id)),
         feedback=[feedback_out(db, f, names) for f in fbs],
+        move_options=_options_with_undo(db, duty, me, today),
     )
 
 
@@ -201,6 +225,8 @@ def set_override(
     """Ajuste manual do admin: passar o dia para outra pessoa ou cancelar (ex.: feriado)."""
     duty = load_duty(db, me, rule_id, day)
     ensure_not_past(duty, apartment_today(me.apartment))
+    if duty.moved_to is not None or duty.moved_from is not None:
+        raise bad_request("Esse dia foi mudado de data. Desfaça a mudança antes de ajustar.")
     if data.membership_id is not None:
         active_member(db, me.apartment_id, data.membership_id)
     ov = db.scalar(select(DutyOverride).where(DutyOverride.rule_id == rule_id, DutyOverride.date == day))
@@ -228,3 +254,51 @@ def clear_override(
         db.commit()
     duty = get_duty(db, duty.rule, day)
     return duty_out(duty, member_names(db, me.apartment_id), me)
+
+
+@router.put("/duties/{rule_id}/{day}/move", response_model=DutyOut)
+def move_duty(
+    rule_id: int,
+    day: date,
+    data: MoveIn,
+    me: Membership = Depends(current_membership),
+    db: Session = Depends(get_db),
+):
+    """Muda a limpeza para outro dia livre da mesma semana, só naquela semana.
+
+    Funciona também a partir do dia já mudado (muda de novo). Escolher a data
+    original desfaz a mudança.
+    """
+    today = apartment_today(me.apartment)
+    duty = load_duty(db, me, rule_id, day)
+    if not can_move(duty, me, today):
+        raise bad_request("Só dá para mudar um dia seu, de hoje em diante, antes de marcar algum item.")
+    origin = duty.moved_from or duty.date
+    ov = db.scalar(select(DutyOverride).where(DutyOverride.rule_id == rule_id, DutyOverride.date == origin))
+
+    if data.to == origin:  # desfazer
+        if ov is not None:
+            ov.moved_to = None
+            if ov.membership_id in (None, duty.original_membership_id) and not ov.cancelled and not ov.note:
+                db.delete(ov)
+    else:
+        if data.to not in move_options(db, duty, today):
+            raise bad_request("Escolha um dia livre desta mesma semana, de hoje em diante.")
+        if ov is None:
+            ov = DutyOverride(rule_id=rule_id, date=origin)
+            db.add(ov)
+        ov.membership_id = duty.membership_id
+        ov.moved_to = data.to
+    # Pedidos de troca pendentes sobre o dia antigo deixam de fazer sentido
+    for s in db.scalars(
+        select(SwapRequest).where(
+            SwapRequest.apartment_id == me.apartment_id,
+            SwapRequest.status == SwapStatus.pending,
+            SwapRequest.rule_id == rule_id,
+            SwapRequest.date == duty.date,
+        )
+    ):
+        s.status = SwapStatus.cancelled
+    db.commit()
+    moved = get_duty(db, duty.rule, data.to)
+    return duty_out(moved, member_names(db, me.apartment_id), me)

@@ -235,6 +235,8 @@ class DutyOut(BaseModel):
     checked: int
     total: int
     is_mine: bool
+    moved_to: date | None = None  # esta data foi mudada para outro dia
+    moved_from: date | None = None  # este dia veio de outra data
 
 
 class TodayOut(BaseModel):
@@ -272,6 +274,12 @@ class DutyDetailOut(BaseModel):
     can_check: bool
     can_give_feedback: bool
     feedback: list[FeedbackOut]
+    # Dias livres da mesma semana para onde dá para mudar (vazio = não dá)
+    move_options: list[date] = []
+
+
+class MoveIn(BaseModel):
+    to: date
 
 
 class CheckIn(BaseModel):
