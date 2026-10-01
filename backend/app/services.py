@@ -21,7 +21,7 @@ from .models import (
     SwapRequest,
     SwapStatus,
 )
-from .scheduling import base_assignee, occurrence_dates
+from .scheduling import Away, base_assignee, never_away, occurrence_dates
 from .security import generate_invite_code
 
 RULE_FIELDS = (
@@ -45,10 +45,12 @@ class SlotSpec:
     weekday: int | None = None
 
 
-def _next_assignee(rule: ScheduleRule, today: date) -> int | None:
-    """Quem a regra designa para a próxima ocorrência a partir de hoje."""
+def _next_turn(rule: ScheduleRule, today: date, away: Away = never_away) -> tuple[date, int] | None:
+    """Data e pessoa da próxima vez a partir de hoje (pula dias de quem está fora)."""
     for d in occurrence_dates(rule, today, today + timedelta(days=120)):
-        return base_assignee(rule, d)
+        who = base_assignee(rule, d, away)
+        if who is not None:
+            return d, who
     return None
 
 
@@ -108,25 +110,33 @@ def set_current_person(
     membership_id: int,
     today: date,
     linked: list[ScheduleRule] | None = None,
+    away: Away = never_away,
 ) -> ScheduleRule:
     """Faz `membership_id` ser a pessoa da próxima ocorrência do rodízio.
 
     O mesmo deslocamento é aplicado às regras em `linked`, preservando relações
     como "o banheiro de quarta é de quem pega o fim de semana seguinte".
+
+    Considera quem está fora (away): o deslocamento é contado na ordem de quem
+    está em casa na data da próxima vez. O offset não é reduzido módulo o
+    tamanho da ordem, porque a ordem efetiva muda de tamanho com as ausências.
     """
-    ids = [s.membership_id for s in sorted(rule.slots, key=lambda s: s.position)]
-    if rule.mode != RuleMode.rotation or membership_id not in ids:
+    ordered = [s.membership_id for s in sorted(rule.slots, key=lambda s: s.position)]
+    if rule.mode != RuleMode.rotation or membership_id not in ordered:
         raise ValueError("A pessoa precisa participar deste revezamento.")
-    current = _next_assignee(rule, today)
-    if current is None:
-        raise ValueError("Esta regra não tem ocorrências nos próximos meses.")
-    delta = ids.index(membership_id) - ids.index(current)
+    nxt = _next_turn(rule, today, away)
+    if nxt is None:
+        raise ValueError("Esta tarefa não tem ocorrências nos próximos meses.")
+    when, current = nxt
+    present = [m for m in ordered if not away(m, when)]
+    if membership_id not in present:
+        raise ValueError("Essa pessoa está fora na próxima vez. Escolha alguém que esteja em casa.")
+    delta = (present.index(membership_id) - present.index(current)) % len(present)
     result = rule
     for r in [rule, *(linked or [])]:
         if r.mode != RuleMode.rotation or not r.slots:
             continue
-        n = len(r.slots)
-        new = update_rule(db, r, today, changes={"offset": ((r.offset or 0) + delta) % n})
+        new = update_rule(db, r, today, changes={"offset": (r.offset or 0) + delta})
         if r is rule:
             result = new
     return result

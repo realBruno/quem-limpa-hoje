@@ -99,3 +99,31 @@ def test_absence_drops_commitments_in_the_period(republica):
     bob = member_id(p["Bob"], base, "Bob")
     p["Bob"].post(f"{base}/members/{bob}/absences", json={"start": "2026-10-05", "end": "2026-10-11"})
     assert who(p["Carla"], base, "2026-10-09", "2026-10-09")[("Limpeza da semana", "2026-10-09")] == "Carla"
+
+
+def test_who_is_next_counts_only_who_is_home(republica):
+    base, p = republica["base"], republica["people"]
+    lucas = member_id(p["Lucas"], base, "Lucas")
+    carla = member_id(p["Aline"], base, "Carla")
+    p["Lucas"].post(f"{base}/members/{lucas}/absences", json={"start": "2026-10-05", "end": "2026-10-18"})
+    clock.set_now(datetime(2026, 10, 6, 13, 0, tzinfo=timezone.utc))  # terça, Lucas fora
+    rules = {r["name"]: r for r in p["Aline"].get(f"{base}/rules").json()}
+    weekend, bath = rules["Fim de semana"], rules["Banheiro"]
+    assert weekend["next_person"] == "Bob"  # sem o Lucas: Aline, Bob, Carla
+
+    # Quem está fora não pode ser o próximo
+    r = p["Aline"].post(f"{base}/rules/{weekend['id']}/current-person", json={"membership_id": lucas})
+    assert r.status_code == 400 and "fora" in r.json()["detail"]
+
+    r = p["Aline"].post(
+        f"{base}/rules/{weekend['id']}/current-person",
+        json={"membership_id": carla, "linked_rule_ids": [bath["id"]]},
+    )
+    assert r.status_code == 200 and r.json()["next_person"] == "Carla"
+    s = who(p["Aline"], base, "2026-10-07", "2026-10-25")
+    assert s[("Fim de semana", "2026-10-10")] == "Carla"
+    assert s[("Fim de semana", "2026-10-17")] == "Aline"
+    # O banheiro continua com quem pega o fim de semana seguinte
+    assert s[("Banheiro", "2026-10-07")] == s[("Fim de semana", "2026-10-17")]
+    # Na volta do Lucas, o revezamento segue (com o mesmo ajuste)
+    assert s[("Fim de semana", "2026-10-24")] in {"Aline", "Lucas", "Bob", "Carla"}

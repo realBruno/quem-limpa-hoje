@@ -181,7 +181,7 @@ def current_person(
     rule = get_rule(db, me.apartment_id, rule_id)
     linked = [get_rule(db, me.apartment_id, rid) for rid in data.linked_rule_ids if rid != rule_id]
     try:
-        new = set_current_person(db, rule, data.membership_id, today, linked)
+        new = set_current_person(db, rule, data.membership_id, today, linked, load_away(db, me.apartment_id))
     except ValueError as e:
         raise bad_request(str(e)) from e
     db.commit()
