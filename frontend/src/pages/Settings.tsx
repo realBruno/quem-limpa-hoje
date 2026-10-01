@@ -5,7 +5,7 @@ import { useNavigate } from 'react-router-dom'
 import { api, type Apartment, type Duty, type Member, type Rule, type RuleMode, type Template } from '../api'
 import { WEEKDAYS, WEEKDAYS_SHORT, addDays, awayLabel, shortDay } from '../dates'
 import { useApartment, useAptId, useRules } from '../hooks'
-import { Avatar, ErrorBox, Loading, useToast } from '../ui'
+import { Avatar, ErrorBox, Loading, useConfirm, useToast } from '../ui'
 
 function useInvalidate() {
   const id = useAptId()
@@ -167,6 +167,7 @@ function Away({ apt }: { apt: Apartment }) {
 
 function Members({ apt }: { apt: Apartment }) {
   const isAdmin = apt.me.role === 'admin'
+  const ask = useConfirm()
   const [suspending, setSuspending] = useState<number | null>(null)
   const setRole = useAction((b) => {
     const { m, role } = b as { m: number; role: string }
@@ -207,7 +208,15 @@ function Members({ apt }: { apt: Apartment }) {
                 <button
                   className="icon-btn"
                   aria-label={`Remover ${m.name}`}
-                  onClick={() => confirm(`Remover ${m.name} do apartamento? Ele sai da escala a partir de hoje.`) && remove.mutate(m.id)}
+                  onClick={async () => {
+                    const ok = await ask({
+                      title: `Remover ${m.name}?`,
+                      message: 'Sai do apartamento e da escala a partir de hoje. O código de convite muda.',
+                      confirmText: 'Remover',
+                      danger: true,
+                    })
+                    if (ok) remove.mutate(m.id)
+                  }}
                 >
                   <Trash2 size={16} />
                 </button>
@@ -309,6 +318,7 @@ function draftFrom(r: Rule | null, templates: Template[], mode: RuleMode): Draft
 
 function RuleEditor({ apt, rule, templates, rules, onClose }: { apt: Apartment; rule: Rule | null; templates: Template[]; rules: Rule[]; onClose: () => void }) {
   const toast = useToast()
+  const ask = useConfirm()
   const invalidate = useInvalidate()
   const [mode, setMode] = useState<RuleMode>(rule?.mode ?? 'rotation')
   const [d, setD] = useState<Draft>(() => draftFrom(rule, templates, mode))
@@ -463,7 +473,10 @@ function RuleEditor({ apt, rule, templates, rules, onClose }: { apt: Apartment; 
       <div className="row wrap">
         <button className="btn primary" disabled={save.isPending || !templates.length}>{rule ? 'Salvar' : 'Criar tarefa'}</button>
         {rule && (
-          <button type="button" className="btn ghost danger" onClick={() => confirm(`Encerrar a tarefa ${rule.name}? Ela some da escala a partir de hoje.`) && end.mutate()}>
+          <button type="button" className="btn ghost danger" onClick={async () => {
+            const ok = await ask({ title: `Encerrar ${rule.name}?`, message: 'A tarefa some da escala a partir de hoje. O histórico continua.', confirmText: 'Encerrar', danger: true })
+            if (ok) end.mutate()
+          }}>
             Encerrar tarefa
           </button>
         )}
@@ -554,6 +567,7 @@ function Rules({ apt, templates }: { apt: Apartment; templates: Template[] }) {
 
 function TemplateEditor({ aptId, t, onClose }: { aptId: string; t: Template | null; onClose: () => void }) {
   const toast = useToast()
+  const ask = useConfirm()
   const invalidate = useInvalidate()
   const [name, setName] = useState(t?.name ?? '')
   const [items, setItems] = useState<{ id?: number; text: string; key: string }[]>(
@@ -596,7 +610,11 @@ function TemplateEditor({ aptId, t, onClose }: { aptId: string; t: Template | nu
       <div className="row wrap">
         <button className="btn primary" disabled={save.isPending}>Salvar checklist</button>
         <button type="button" className="btn ghost" onClick={onClose}>Cancelar</button>
-        {t && <button type="button" className="btn ghost danger" onClick={() => confirm(`Apagar o checklist ${t.name}?`) && del.mutate()}>Apagar</button>}
+        {t && (
+          <button type="button" className="btn ghost danger" onClick={async () => {
+            if (await ask({ title: `Apagar o checklist ${t.name}?`, confirmText: 'Apagar', danger: true })) del.mutate()
+          }}>Apagar</button>
+        )}
       </div>
     </form>
   )
@@ -665,6 +683,7 @@ function ApartmentSettings({ apt }: { apt: Apartment }) {
 
 export default function Settings() {
   const apt = useApartment()
+  const ask = useConfirm()
   const rules = useRules()
   const id = useAptId()
   const navigate = useNavigate()
@@ -691,7 +710,10 @@ export default function Settings() {
       <Rules apt={apt.data} templates={templates.data} />
       <Checklists apt={apt.data} templates={templates.data} />
       <ApartmentSettings apt={apt.data} />
-      <button className="btn ghost danger" onClick={() => confirm('Sair deste apartamento? Você sai da escala a partir de hoje.') && leave.mutate()}>
+      <button className="btn ghost danger" onClick={async () => {
+        const ok = await ask({ title: 'Sair deste apartamento?', message: 'Você sai da escala a partir de hoje. Para voltar, vai precisar de um código de convite novo.', confirmText: 'Sair', danger: true })
+        if (ok) leave.mutate()
+      }}>
         Sair do apartamento
       </button>
     </div>

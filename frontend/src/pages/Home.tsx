@@ -3,7 +3,7 @@ import { LogOut, Users } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { api, type Apartment, type ApartmentSummary, type User } from '../api'
-import { ErrorBox, Loading, useToast } from '../ui'
+import { ErrorBox, Loading, useConfirm, useToast } from '../ui'
 
 /** Fuso horário do navegador (ex.: "America/Manaus"), para a escala virar o dia na hora certa. */
 function browserTimezone(): string | undefined {
@@ -147,6 +147,7 @@ function VerifyBanner({ email }: { email: string }) {
 function Account() {
   const qc = useQueryClient()
   const toast = useToast()
+  const ask = useConfirm()
   const password = useMutation({
     mutationFn: (body: { current_password: string; new_password: string }) => api.post('/auth/password', body),
     onSuccess: () => toast('Senha trocada. Os outros aparelhos vão pedir login de novo.'),
@@ -171,10 +172,16 @@ function Account() {
     )
   }
 
-  const onDelete = (e: FormEvent<HTMLFormElement>) => {
+  const onDelete = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
     const password = String(new FormData(e.currentTarget).get('password'))
-    if (confirm('Excluir sua conta? Isso não pode ser desfeito.')) deleteAccount.mutate(password)
+    const ok = await ask({
+      title: 'Excluir sua conta?',
+      message: 'Você sai de todos os apartamentos e seu nome e e-mail são apagados. Isso não pode ser desfeito.',
+      confirmText: 'Excluir conta',
+      danger: true,
+    })
+    if (ok) deleteAccount.mutate(password)
   }
 
   return (
@@ -199,7 +206,10 @@ function Account() {
           type="button"
           className="btn ghost sm"
           disabled={logoutAll.isPending}
-          onClick={() => confirm('Sair de todos os aparelhos?') && logoutAll.mutate()}
+          onClick={async () => {
+            const ok = await ask({ title: 'Sair de todos os aparelhos?', message: 'Você vai precisar entrar de novo em todos eles, inclusive neste.', confirmText: 'Sair de todos' })
+            if (ok) logoutAll.mutate()
+          }}
         >
           Sair de todos os aparelhos
         </button>
