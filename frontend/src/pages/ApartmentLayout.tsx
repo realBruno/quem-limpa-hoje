@@ -1,7 +1,7 @@
 import { ArrowLeftRight, CalendarDays, ChevronLeft, MessageSquareText, Settings, Sparkles } from 'lucide-react'
 import { NavLink, Outlet, Link, useLocation, useNavigate } from 'react-router-dom'
 import { useApartment, useBase, useToday } from '../hooks'
-import { ErrorBox } from '../ui'
+import { ErrorBox, MemberColorsProvider } from '../ui'
 
 export default function ApartmentLayout() {
   const apt = useApartment()
@@ -66,7 +66,9 @@ export default function ApartmentLayout() {
             </>
           )}
         </header>
-        <Outlet />
+        <MemberColorsProvider memberIds={apt.data?.members.map((m) => m.id) ?? []}>
+          <Outlet />
+        </MemberColorsProvider>
       </div>
     </>
   )
