@@ -61,6 +61,7 @@ def feedback_out(db: Session, f: Feedback, names: dict[int, str]) -> FeedbackOut
         reply=f.reply,
         hidden=f.hidden,
         about=person(names, about_id(db, f)),
+        author=person(names, f.author_id),
     )
 
 
@@ -72,8 +73,9 @@ def create_feedback(
     from .duties import MIN_MEMBERS_FOR_FEEDBACK, can_give_feedback
 
     apt = me.apartment
+    anonymous = apt.feedback_anonymous
     members = active_count(db, apt.id)
-    if members < MIN_MEMBERS_FOR_FEEDBACK:
+    if anonymous and members < MIN_MEMBERS_FOR_FEEDBACK:
         raise bad_request(
             f"Apontamentos anônimos só existem com {MIN_MEMBERS_FOR_FEEDBACK} moradores ou mais: "
             "com menos, daria para saber quem escreveu."
@@ -82,7 +84,7 @@ def create_feedback(
     duty = get_duty(db, rule, data.date)
     if duty is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Não há limpeza dessa regra nessa data.")
-    if not can_give_feedback(duty, me, apartment_today(apt), members):
+    if not can_give_feedback(duty, me, apartment_today(apt), members, anonymous):
         raise bad_request("Dá para apontar algo só sobre limpezas de outras pessoas, da última semana.")
     if data.item_id is not None:
         item = db.get(ChecklistItem, data.item_id)
@@ -93,7 +95,8 @@ def create_feedback(
     s = get_settings()
     if not limiter.hit(f"feedback:{me.id}", s.feedback_per_day, 24 * 3600):
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Você já fez muitos apontamentos hoje.")
-    publish_at = next_publish_time(apt)
+    # Anônimo: em lote, no horário do apartamento. Com nome: na hora.
+    publish_at = next_publish_time(apt) if anonymous else clock.utcnow_naive()
     db.add(
         Feedback(
             apartment_id=apt.id,
@@ -101,6 +104,7 @@ def create_feedback(
             date=data.date,
             item_id=data.item_id,
             about_id=duty.membership_id,
+            author_id=None if anonymous else me.id,
             text=data.text,
             publish_at=publish_at,
         )
@@ -108,7 +112,11 @@ def create_feedback(
     db.commit()
     return FeedbackCreated(
         publish_at=publish_at,
-        message=f"Recebido. Ele aparece para todos junto com os outros apontamentos, às {apt.feedback_publish_hour}h.",
+        message=(
+            f"Recebido. Ele aparece para todos junto com os outros apontamentos, às {apt.feedback_publish_hour}h."
+            if anonymous
+            else "Publicado, com o seu nome."
+        ),
     )
 
 

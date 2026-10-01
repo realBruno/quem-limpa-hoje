@@ -19,6 +19,7 @@ export default function Home({ user }: { user: User }) {
   const navigate = useNavigate()
   const apts = useQuery({ queryKey: ['apartments'], queryFn: () => api.get<ApartmentSummary[]>('/apartments') })
   const [preset, setPreset] = useState<'pronto' | 'vazio'>('pronto')
+  const [anonymous, setAnonymous] = useState(true)
 
   const join = useMutation({
     mutationFn: (code: string) => api.post<ApartmentSummary>('/apartments/join', { code }),
@@ -28,7 +29,7 @@ export default function Home({ user }: { user: User }) {
     },
   })
   const create = useMutation({
-    mutationFn: (name: string) => api.post<Apartment>('/apartments', { name, preset, timezone: browserTimezone() }),
+    mutationFn: (name: string) => api.post<Apartment>('/apartments', { name, preset, timezone: browserTimezone(), feedback_anonymous: anonymous }),
     onSuccess: (a) => {
       qc.invalidateQueries({ queryKey: ['apartments'] })
       navigate(`/a/${a.id}/ajustes`)
@@ -115,6 +116,14 @@ export default function Home({ user }: { user: User }) {
               : 'Você cria os checklists e as regras da escala do seu jeito.'}
           </p>
         </div>
+        <label className="row small">
+          <input type="checkbox" checked={anonymous} onChange={(e) => setAnonymous(e.target.checked)} /> Apontamentos anônimos
+        </label>
+        <p className="hint" style={{ marginTop: -6 }}>
+          {anonymous
+            ? 'Quem aponta algo sobre uma limpeza não é identificado. Dá para mudar depois.'
+            : 'Os apontamentos mostram quem escreveu. Dá para mudar depois.'}
+        </p>
         {create.error && <ErrorBox error={create.error} />}
         <button className="btn" disabled={create.isPending}>Criar apartamento</button>
       </form>

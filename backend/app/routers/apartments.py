@@ -74,6 +74,7 @@ def _apartment_out(db: Session, apt: Apartment, me: Membership) -> ApartmentOut:
         name=apt.name,
         timezone=apt.timezone,
         feedback_publish_hour=apt.feedback_publish_hour,
+        feedback_anonymous=apt.feedback_anonymous,
         invite_code=apt.invite_code if me.role == Role.admin else None,
         me=next(m for m in members if m.id == me.id),
         members=members,
@@ -103,7 +104,12 @@ def list_apartments(user: User = Depends(current_user), db: Session = Depends(ge
 def create_apartment(
     data: ApartmentCreate, user: User = Depends(current_user), db: Session = Depends(get_db)
 ):
-    apt = Apartment(name=data.name, timezone=data.timezone, invite_code=unique_invite_code(db))
+    apt = Apartment(
+        name=data.name,
+        timezone=data.timezone,
+        feedback_anonymous=data.feedback_anonymous,
+        invite_code=unique_invite_code(db),
+    )
     db.add(apt)
     db.flush()
     me = Membership(user_id=user.id, apartment_id=apt.id, role=Role.admin)

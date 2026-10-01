@@ -64,6 +64,7 @@ class ApartmentCreate(BaseModel):
     name: Name
     timezone: str = "America/Sao_Paulo"  # o front manda o fuso do navegador de quem cria
     preset: Literal["pronto", "vazio", "republica"] = "pronto"  # "republica" = nome antigo de "pronto"
+    feedback_anonymous: bool = True
 
     @field_validator("timezone")
     @classmethod
@@ -80,6 +81,7 @@ class ApartmentCreate(BaseModel):
 class ApartmentUpdate(BaseModel):
     name: Name | None = None
     feedback_publish_hour: Annotated[int, Field(ge=0, le=23)] | None = None
+    feedback_anonymous: bool | None = None
 
 
 class JoinIn(BaseModel):
@@ -118,6 +120,7 @@ class ApartmentOut(BaseModel):
     name: str
     timezone: str
     feedback_publish_hour: int
+    feedback_anonymous: bool
     invite_code: str | None  # só para admins
     me: MemberOut
     members: list[MemberOut]
@@ -278,6 +281,7 @@ class FeedbackOut(BaseModel):
     reply: str | None
     hidden: bool
     about: PersonRef | None
+    author: PersonRef | None = None  # só em apontamentos com nome
 
 
 class DutyDetailOut(BaseModel):
