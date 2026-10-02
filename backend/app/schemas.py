@@ -18,15 +18,20 @@ class ORM(BaseModel):
 # ---------- Autenticação ----------
 
 
+Captcha = Annotated[str, Field(max_length=4096)] | None  # token do Turnstile
+
+
 class RegisterIn(BaseModel):
     name: Name
     email: EmailStr
     password: Annotated[str, Field(min_length=8, max_length=128)]
+    captcha: Captcha = None
 
 
 class LoginIn(BaseModel):
     email: EmailStr
     password: Annotated[str, Field(max_length=128)]
+    captcha: Captcha = None
 
 
 class PasswordChangeIn(BaseModel):
@@ -40,6 +45,7 @@ class AccountDeleteIn(BaseModel):
 
 class ForgotIn(BaseModel):
     email: EmailStr
+    captcha: Captcha = None
 
 
 class ResetIn(BaseModel):
@@ -55,10 +61,15 @@ class ContactIn(BaseModel):
     kind: Literal["sugestao", "problema", "outro"]
     message: Annotated[str, StringConstraints(strip_whitespace=True, min_length=5, max_length=2000)]
     reply_to: EmailStr | None = None
+    captcha: Captcha = None
 
 
 class ContactStatus(BaseModel):
     enabled: bool
+
+
+class CaptchaConfig(BaseModel):
+    site_key: str | None  # None = captcha desligado
 
 
 class UserOut(ORM):

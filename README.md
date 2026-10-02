@@ -79,6 +79,22 @@ O app manda e-mail para confirmar a conta e para "esqueci minha senha", por SMTP
 
 Sem `SMTP_HOST`, nada é enviado: em desenvolvimento a mensagem (com o link) aparece no log da API; em produção (`COOKIE_SECURE=true`) só um aviso, porque o link dá acesso à conta.
 
+## Captcha
+
+Proteção contra robôs com o [Cloudflare Turnstile](https://www.cloudflare.com/products/turnstile/) (gratuito):
+
+- **Login**: só aparece depois de 3 senhas erradas para o mesmo e-mail ou IP (em 15 minutos). A partir daí, o captcha é conferido **antes** da senha.
+- **Cadastro**, **"esqueci minha senha"** e **sugestões sem login**: sempre.
+
+Para ligar, crie um widget em *Cloudflare → Turnstile* (domínio do site) e coloque no `.env`:
+
+```
+TURNSTILE_SITE_KEY=0x4AAAA...
+TURNSTILE_SECRET_KEY=0x4AAAA...
+```
+
+Para testar sem conta na Cloudflare, use as chaves de teste oficiais, que sempre passam: `TURNSTILE_SITE_KEY=1x00000000000000000000AA` e `TURNSTILE_SECRET_KEY=1x0000000000000000000000000000000AA`. Sem as chaves, o captcha fica desligado.
+
 ## Como a escala funciona por dentro
 
 A escala **não é salva dia a dia**. Ela é calculada a partir das regras (`schedule_rules` + `rule_slots`). O banco guarda só o que foge da regra:
@@ -118,6 +134,7 @@ Por isso o banheiro fica ligado ao fim de semana: as duas regras têm a mesma or
 - **Código de convite**: 8 caracteres de um alfabeto de 31 (~850 bilhões de combinações), com limite de 10 tentativas a cada 15 minutos por usuário.
 - **Links por e-mail** (confirmar e-mail, redefinir senha): tokens assinados com propósito próprio, que não servem como sessão e vice-versa. O de senha vale 1 hora e uma vez só (muda junto com a senha). "Esqueci minha senha" responde igual exista ou não a conta, e o envio roda depois da resposta. O token sai da barra de endereço assim que a página abre.
 - **Senha forte**: em vez de regras de composição, a força é estimada com o [zxcvbn](https://github.com/dwolfhub/zxcvbn-python) (nota mínima 3 de 4). Sequências, repetições, teclas vizinhas, datas, senhas conhecidas e o próprio nome ou e-mail são recusados, com a explicação em português. Vale no cadastro, na troca e na redefinição.
+- **Captcha** (opcional, Cloudflare Turnstile): no login depois de 3 senhas erradas, e sempre no cadastro, no "esqueci minha senha" e nas sugestões sem login. A CSP libera só `challenges.cloudflare.com`.
 - **Login**: senhas com bcrypt, limite de tentativas por e-mail e por IP, e o bcrypt roda mesmo quando o e-mail não existe, para o tempo de resposta não revelar quais contas existem.
 
 ## Limitações conhecidas e próximos passos

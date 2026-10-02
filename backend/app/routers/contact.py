@@ -3,7 +3,7 @@
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
-from .. import mailer
+from .. import captcha, mailer
 from ..config import get_settings
 from ..db import get_db
 from ..deps import optional_user
@@ -34,6 +34,8 @@ def send_contact(
     if not s.feedback_to:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "O formulário de sugestões não está disponível.")
     ip = request.client.host if request.client else "?"
+    if user is None:  # sem login, prova que não é robô
+        captcha.require(data.captcha, ip)
     # Anti-spam: poucos envios por hora, por pessoa e por IP
     who = f"user:{user.id}" if user else f"ip:{ip}"
     if not limiter.hit(f"contact:{who}", 5, 3600) or not limiter.hit(f"contact-ip:{ip}", 20, 3600):

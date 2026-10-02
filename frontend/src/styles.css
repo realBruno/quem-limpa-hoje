@@ -190,6 +190,7 @@ a.list-row:hover { background: var(--lilas-claro); }
 @media (prefers-color-scheme: dark) { .btn.primary { color: #16121f; } }
 .btn.ghost { background: transparent; border-color: transparent; color: var(--roxo-escuro); padding: 0 10px; }
 .btn.danger { color: var(--atrasado-texto); }
+.captcha { min-height: 65px; }
 .faq summary { font-weight: 600; cursor: pointer; }
 .faq ul { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
 .faq p { margin: 0; }

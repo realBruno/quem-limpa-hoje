@@ -37,7 +37,7 @@ def make_user():
         c = TestClient(app)
         r = c.post(
             "/api/auth/register",
-            json={"name": name, "email": f"{name.lower()}{counter['n']}@ufba.br", "password": "senha-forte-123"},
+            json={"name": name, "email": f"{name.lower()}{counter['n']}@ufba.br", "password": "senha-forte-123", "captcha": "ok"},
         )
         assert r.status_code == 201, r.text
         c.me = r.json()
