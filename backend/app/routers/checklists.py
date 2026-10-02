@@ -69,7 +69,7 @@ def delete_template(
     template_id: int, me: Membership = Depends(admin_membership), db: Session = Depends(get_db)
 ):
     t = _get(db, me.apartment_id, template_id)
-    in_use = [r.name for r in current_rules(db, me.apartment_id, apartment_today(me.apartment)) if r.template_id == t.id]
+    in_use = [r.name for r in current_rules(db, me.apartment_id, apartment_today(me.apartment)) if t.id in r.template_ids]
     if in_use:
         raise bad_request(f"Este checklist é usado em: {', '.join(in_use)}.")
     t.active = False

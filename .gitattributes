@@ -1,0 +1,9 @@
+# Tudo com fim de linha LF no repositório e na pasta de trabalho, em qualquer
+# sistema: scripts com CRLF quebram dentro do Docker (Linux).
+* text=auto eol=lf
+
+# Binários
+*.png binary
+*.jpg binary
+*.ico binary
+*.woff2 binary

@@ -2,9 +2,8 @@ import { useQuery } from '@tanstack/react-query'
 import { useParams } from 'react-router-dom'
 import { api, type Apartment, type Rule, type TodayView } from './api'
 
-export function useAptId(): number {
-  const { aptId } = useParams()
-  return Number(aptId)
+export function useAptId(): string {
+  return useParams().aptId ?? ''
 }
 
 export function useApartment() {

@@ -3,10 +3,11 @@ import { Link } from 'react-router-dom'
 import { api, type Duty, type Feedback } from '../api'
 import { addDays, dutyWhen, shortDay } from '../dates'
 import { useApartment, useAptId, useBase } from '../hooks'
-import { ErrorBox, Loading } from '../ui'
+import { ErrorBox, Loading, useWho } from '../ui'
 import { FeedbackNote } from './Duty'
 
 export default function FeedbackPage() {
+  const who = useWho()
   const id = useAptId()
   const base = useBase()
   const qc = useQueryClient()
@@ -32,8 +33,9 @@ export default function FeedbackPage() {
       <div className="stack">
         <h1>Apontamentos</h1>
         <p className="muted">
-          Algo ficou por fazer numa limpeza? Aponte sem se identificar. Os apontamentos saem juntos, todo dia às{' '}
-          {apt.data.feedback_publish_hour}h, e quem estava na vez pode responder.
+          {apt.data.feedback_anonymous
+            ? `Algo ficou por fazer numa limpeza? Aponte sem se identificar. Os apontamentos saem juntos, todo dia às ${apt.data.feedback_publish_hour}h, e quem estava na vez pode responder.`
+            : 'Algo ficou por fazer numa limpeza? Aponte com o seu nome: o apontamento aparece na hora, e quem estava na vez pode responder.'}
         </p>
       </div>
 
@@ -45,7 +47,7 @@ export default function FeedbackPage() {
               <Link key={`${d.rule_id}-${d.date}`} to={`${base}/dia/${d.rule_id}/${d.date}#apontar`} className="list-row">
                 <span className="grow">
                   <span style={{ fontWeight: 600, display: 'block' }}>{d.rule_name}</span>
-                  <span className="muted small">{d.assignee?.name}, {dutyWhen(d.date, d.end_date)}</span>
+                  <span className="muted small">{who(d)}, {dutyWhen(d.date, d.end_date)}</span>
                 </span>
               </Link>
             ))}

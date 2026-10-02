@@ -15,8 +15,8 @@ from .models import (
 )
 
 PRESETS = {
-    "republica": {
-        "label": "República (dia fixo + fim de semana + banheiro)",
+    "pronto": {
+        "label": "Modelo pronto (limpeza da semana + fim de semana + banheiro)",
         "templates": {
             "semanal": (
                 "Limpeza da semana",
@@ -77,8 +77,12 @@ PRESETS = {
 }
 
 
+# Nome antigo do modelo pronto, aceito para não quebrar quem ainda manda "republica"
+ALIASES = {"republica": "pronto"}
+
+
 def apply_preset(db: Session, preset: str, apartment_id: int, admin: Membership, today: date) -> None:
-    spec = PRESETS[preset]
+    spec = PRESETS[ALIASES.get(preset, preset)]
     templates: dict[str, ChecklistTemplate] = {}
     for key, (name, items) in spec["templates"].items():
         t = ChecklistTemplate(apartment_id=apartment_id, name=name)
@@ -92,7 +96,7 @@ def apply_preset(db: Session, preset: str, apartment_id: int, admin: Membership,
         rule = ScheduleRule(
             apartment_id=apartment_id,
             name=r["name"],
-            template_id=templates[r["template"]].id,
+            template_ids=[templates[r["template"]].id],
             mode=r["mode"],
             days_of_week=r.get("days_of_week", []),
             duration_days=r.get("duration_days", 1),

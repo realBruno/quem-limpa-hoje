@@ -7,6 +7,8 @@ from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session
 
 from .models import (
+    Apartment,
+    Role,
     ChecklistItem,
     ChecklistTemplate,
     DutyCheck,
@@ -19,21 +21,29 @@ from .models import (
     ScheduleRule,
     SwapRequest,
     SwapStatus,
+    TaskLog,
 )
-from .scheduling import base_assignee, occurrence_dates
+from .scheduling import Away, base_assignee, never_away, occurrence_dates
+from .security import generate_invite_code
 
 RULE_FIELDS = (
     "name",
-    "template_id",
+    "template_ids",
     "mode",
     "days_of_week",
     "duration_days",
+    "recurrence",
+    "every",
+    "month_day",
+    "month_week",
     "rotation_unit",
     "period",
     "offset",
     "anchor_date",
     "self_pick",
     "auto_include_new",
+    "weight",
+    "team_size",
 )
 
 
@@ -43,10 +53,29 @@ class SlotSpec:
     weekday: int | None = None
 
 
-def _next_assignee(rule: ScheduleRule, today: date) -> int | None:
-    """Quem a regra designa para a próxima ocorrência a partir de hoje."""
-    for d in occurrence_dates(rule, today, today + timedelta(days=120)):
-        return base_assignee(rule, d)
+def fixed_slots(slots: list[SlotSpec]) -> list[SlotSpec]:
+    """Dia fixo: uma linha por (pessoa, dia), na ordem em que as pessoas aparecem.
+
+    Quem não tem nenhum dia fica com uma linha "sem dia" (weekday None), para
+    continuar participando da tarefa e poder escolher depois.
+    """
+    days: dict[int, list[int]] = {}
+    for s in slots:
+        wds = days.setdefault(s.membership_id, [])
+        if s.weekday is not None and s.weekday not in wds:
+            wds.append(s.weekday)
+    out: list[SlotSpec] = []
+    for mid, wds in days.items():
+        out.extend([SlotSpec(mid, wd) for wd in sorted(wds)] or [SlotSpec(mid, None)])
+    return out
+
+
+def _next_turn(rule: ScheduleRule, today: date, away: Away = never_away) -> tuple[date, int] | None:
+    """Data e pessoa da próxima vez a partir de hoje (pula dias de quem está fora)."""
+    for d in occurrence_dates(rule, today, today + timedelta(days=400)):
+        who = base_assignee(rule, d, away)
+        if who is not None:
+            return d, who
     return None
 
 
@@ -106,35 +135,54 @@ def set_current_person(
     membership_id: int,
     today: date,
     linked: list[ScheduleRule] | None = None,
+    away: Away = never_away,
 ) -> ScheduleRule:
     """Faz `membership_id` ser a pessoa da próxima ocorrência do rodízio.
 
     O mesmo deslocamento é aplicado às regras em `linked`, preservando relações
     como "o banheiro de quarta é de quem pega o fim de semana seguinte".
+
+    Considera quem está fora (away): o deslocamento é contado na ordem de quem
+    está em casa na data da próxima vez. O offset não é reduzido módulo o
+    tamanho da ordem, porque a ordem efetiva muda de tamanho com as ausências.
     """
-    ids = [s.membership_id for s in sorted(rule.slots, key=lambda s: s.position)]
-    if rule.mode != RuleMode.rotation or membership_id not in ids:
-        raise ValueError("A pessoa precisa participar deste rodízio.")
-    current = _next_assignee(rule, today)
-    if current is None:
-        raise ValueError("Esta regra não tem ocorrências nos próximos meses.")
-    delta = ids.index(membership_id) - ids.index(current)
+    ordered = [s.membership_id for s in sorted(rule.slots, key=lambda s: s.position)]
+    if rule.mode != RuleMode.rotation or membership_id not in ordered:
+        raise ValueError("A pessoa precisa participar deste revezamento.")
+    nxt = _next_turn(rule, today, away)
+    if nxt is None:
+        raise ValueError("Esta tarefa não tem ocorrências nos próximos meses.")
+    when, current = nxt
+    present = [m for m in ordered if not away(m, when)]
+    if membership_id not in present:
+        raise ValueError("Essa pessoa está fora na próxima vez. Escolha alguém que esteja em casa.")
+    delta = (present.index(membership_id) - present.index(current)) % len(present)
     result = rule
     for r in [rule, *(linked or [])]:
         if r.mode != RuleMode.rotation or not r.slots:
             continue
-        n = len(r.slots)
-        new = update_rule(db, r, today, changes={"offset": ((r.offset or 0) + delta) % n})
+        new = update_rule(db, r, today, changes={"offset": (r.offset or 0) + delta})
         if r is rule:
             result = new
     return result
 
 
 def _migrate_future(db: Session, old_id: int, new_id: int, today: date) -> None:
+    # Dia que veio de uma data já passada (mudança de dia no meio da semana):
+    # continua na versão antiga, junto com a data original
+    stay = list(
+        db.scalars(
+            select(DutyOverride.moved_to).where(
+                DutyOverride.rule_id == old_id, DutyOverride.date < today, DutyOverride.moved_to >= today
+            )
+        )
+    )
+    # "Eu fiz" não é histórico da escala: é a conta corrente da tarefa, vai inteira junto
+    db.execute(update(TaskLog).where(TaskLog.rule_id == old_id).values(rule_id=new_id))
     for model in (DutyOverride, DutyCheck, Feedback):
         db.execute(
             update(model)
-            .where(model.rule_id == old_id, model.date >= today)
+            .where(model.rule_id == old_id, model.date >= today, model.date.notin_(stay))
             .values(rule_id=new_id)
         )
     db.execute(
@@ -182,9 +230,37 @@ def add_member_to_rules(db: Session, membership: Membership, today: date) -> Non
         update_rule(db, rule, today, slots=slots)
 
 
+def unique_invite_code(db: Session) -> str:
+    while True:
+        code = generate_invite_code()
+        if not db.scalar(select(Apartment.id).where(Apartment.invite_code == code)):
+            return code
+
+
+def admit(db: Session, apartment: Apartment, user_id: int, today: date) -> Membership:
+    """Coloca a pessoa no apartamento (nova ou de volta) e nas escalas."""
+    m = db.scalar(
+        select(Membership).where(Membership.apartment_id == apartment.id, Membership.user_id == user_id)
+    )
+    if m is None:
+        m = Membership(user_id=user_id, apartment_id=apartment.id, role=Role.member)
+        db.add(m)
+    else:
+        m.active = True
+        m.role = Role.member
+    db.flush()
+    add_member_to_rules(db, m, today)
+    return m
+
+
 def remove_member(db: Session, membership: Membership, today: date) -> None:
-    """Desativa o membro, tira das escalas daqui para frente e cancela pendências."""
+    """Desativa o membro, tira das escalas daqui para frente e cancela pendências.
+
+    Também troca o código de convite: quem saiu (por conta própria, removido ou
+    excluindo a conta) conhece o código e, sem trocar, entraria de novo na hora.
+    """
     membership.active = False
+    membership.apartment.invite_code = unique_invite_code(db)
     for rule in current_rules(db, membership.apartment_id, today):
         if any(s.membership_id == membership.id for s in rule.slots):
             slots = [
