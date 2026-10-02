@@ -8,7 +8,7 @@ const FAQ: { q: string; a: ReactNode }[] = [
     q: 'Qual a diferença entre dia fixo e revezamento?',
     a: (
       <>
-        <p><strong>Dia fixo</strong>: cada pessoa tem o seu dia da semana, sempre o mesmo (ex.: limpeza geral, cada um num dia útil).</p>
+        <p><strong>Dia fixo</strong>: cada pessoa tem os seus dias da semana, sempre os mesmos (ex.: limpeza geral, cada um com um ou mais dias). Em <em>Ajustes → Seus dias de limpeza</em>, marque quantos quiser.</p>
         <p><strong>Revezamento</strong>: a tarefa passa de uma pessoa para a próxima, numa ordem (ex.: fim de semana, banheiro, lixo). Depois do último, volta para o primeiro.</p>
         <p>Em <em>Ajustes → Tarefas da casa</em> aparecem as próximas vezes de cada tarefa, com nome.</p>
       </>

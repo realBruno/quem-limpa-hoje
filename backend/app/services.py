@@ -46,6 +46,23 @@ class SlotSpec:
     weekday: int | None = None
 
 
+def fixed_slots(slots: list[SlotSpec]) -> list[SlotSpec]:
+    """Dia fixo: uma linha por (pessoa, dia), na ordem em que as pessoas aparecem.
+
+    Quem não tem nenhum dia fica com uma linha "sem dia" (weekday None), para
+    continuar participando da tarefa e poder escolher depois.
+    """
+    days: dict[int, list[int]] = {}
+    for s in slots:
+        wds = days.setdefault(s.membership_id, [])
+        if s.weekday is not None and s.weekday not in wds:
+            wds.append(s.weekday)
+    out: list[SlotSpec] = []
+    for mid, wds in days.items():
+        out.extend([SlotSpec(mid, wd) for wd in sorted(wds)] or [SlotSpec(mid, None)])
+    return out
+
+
 def _next_turn(rule: ScheduleRule, today: date, away: Away = never_away) -> tuple[date, int] | None:
     """Data e pessoa da próxima vez a partir de hoje (pula dias de quem está fora)."""
     for d in occurrence_dates(rule, today, today + timedelta(days=120)):
