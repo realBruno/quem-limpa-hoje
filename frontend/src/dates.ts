@@ -79,3 +79,23 @@ export function everyWeekday(days: number[]): string {
   ]
   return joinPt(items)
 }
+
+/** Período coberto por uma vez da tarefa: "sábado", "sábado e domingo", "segunda a quarta". */
+export function spanLabel(startWeekday: number, days: number): string {
+  const end = WEEKDAYS[(startWeekday + days - 1) % 7]
+  if (days <= 1) return WEEKDAYS[startWeekday]
+  if (days === 2) return `${WEEKDAYS[startWeekday]} e ${end}`
+  if (days >= 7) return `a semana toda (${WEEKDAYS[startWeekday]} a ${end})`
+  return `${WEEKDAYS[startWeekday]} a ${end}`
+}
+
+/** As vezes de uma tarefa se sobrepõem? (ex.: segunda e terça, durando 3 dias) */
+export function spansOverlap(startWeekdays: number[], days: number): boolean {
+  const sorted = [...new Set(startWeekdays)].sort((a, b) => a - b)
+  if (sorted.length === 0) return false
+  if (sorted.length === 1) return days > 7
+  return sorted.some((wd, i) => {
+    const next = i + 1 < sorted.length ? sorted[i + 1] : sorted[0] + 7
+    return next - wd < days
+  })
+}
