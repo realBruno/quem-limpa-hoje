@@ -160,7 +160,7 @@ export default function Home({ user }: { user: User }) {
         <button className="btn" disabled={create.isPending}>Criar apartamento</button>
       </form>
 
-      <Account />
+      <Account user={user} />
     </div>
   )
 }
@@ -185,7 +185,17 @@ function VerifyBanner({ email }: { email: string }) {
   )
 }
 
-function Account() {
+function GoogleNote({ user }: { user: User }) {
+  if (!user.google_linked) return null
+  return (
+    <p className="hint">
+      Sua conta está ligada ao Google. Se você nunca criou uma senha aqui, use "Esqueci minha senha" na tela de entrar para criar uma:
+      ela é pedida para trocar a senha e para excluir a conta.
+    </p>
+  )
+}
+
+function Account({ user }: { user: User }) {
   const qc = useQueryClient()
   const toast = useToast()
   const ask = useConfirm()
@@ -228,6 +238,7 @@ function Account() {
   return (
     <details className="panel">
       <summary>Minha conta</summary>
+      <GoogleNote user={user} />
       <form className="stack" style={{ marginTop: 14 }} onSubmit={onPassword}>
         <label className="field">
           Senha atual

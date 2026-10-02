@@ -80,11 +80,17 @@ class User(Base):
     # "sair de todos os aparelhos")
     session_version: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     email_verified_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # Identificador da conta Google ligada (login com Google), se houver
+    google_sub: Mapped[str | None] = mapped_column(String(255), unique=True, index=True, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
     @property
     def email_verified(self) -> bool:
         return self.email_verified_at is not None
+
+    @property
+    def google_linked(self) -> bool:
+        return self.google_sub is not None
 
 
 def new_public_id() -> str:

@@ -30,6 +30,10 @@ class Settings(BaseSettings):
     # Para onde vão as sugestões do formulário do app. Vazio = formulário escondido
     feedback_to: str = ""
 
+    # Login com Google. Vazio = desligado (ver google.py)
+    google_client_id: str = ""
+    google_client_secret: str = ""
+
     # Captcha (Cloudflare Turnstile). Vazio = desligado (ver captcha.py)
     turnstile_site_key: str = ""
     turnstile_secret_key: str = ""

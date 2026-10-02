@@ -79,6 +79,22 @@ O app manda e-mail para confirmar a conta e para "esqueci minha senha", por SMTP
 
 Sem `SMTP_HOST`, nada é enviado: em desenvolvimento a mensagem (com o link) aparece no log da API; em produção (`COOKIE_SECURE=true`) só um aviso, porque o link dá acesso à conta.
 
+## Login com Google
+
+Com as credenciais configuradas, a tela de entrar ganha o botão **Continuar com Google**. Primeiro acesso cria a conta (e-mail já confirmado); se já existe conta com o mesmo e-mail, entra nela.
+
+1. Em [console.cloud.google.com](https://console.cloud.google.com), crie um projeto e configure a **tela de permissão OAuth** (tipo *Externo*, nome do app e e-mail de contato).
+2. Em **Credenciais → Criar credenciais → ID do cliente OAuth**, escolha **Aplicativo da Web**.
+3. Em **URIs de redirecionamento autorizados**, coloque `{APP_URL}/api/auth/google/callback`, por exemplo `http://localhost:8080/api/auth/google/callback` e o endereço de produção.
+4. No `.env`:
+   ```
+   GOOGLE_CLIENT_ID=123...apps.googleusercontent.com
+   GOOGLE_CLIENT_SECRET=GOCSPX-...
+   ```
+   O `APP_URL` precisa ser o mesmo endereço cadastrado no passo 3.
+
+Sem as credenciais, o botão não aparece.
+
 ## Captcha
 
 Proteção contra robôs com o [Cloudflare Turnstile](https://www.cloudflare.com/products/turnstile/) (gratuito):
@@ -134,6 +150,7 @@ Por isso o banheiro fica ligado ao fim de semana: as duas regras têm a mesma or
 - **Código de convite**: 8 caracteres de um alfabeto de 31 (~850 bilhões de combinações), com limite de 10 tentativas a cada 15 minutos por usuário.
 - **Links por e-mail** (confirmar e-mail, redefinir senha): tokens assinados com propósito próprio, que não servem como sessão e vice-versa. O de senha vale 1 hora e uma vez só (muda junto com a senha). "Esqueci minha senha" responde igual exista ou não a conta, e o envio roda depois da resposta. O token sai da barra de endereço assim que a página abre.
 - **Senha forte**: em vez de regras de composição, a força é estimada com o [zxcvbn](https://github.com/dwolfhub/zxcvbn-python) (nota mínima 3 de 4). Sequências, repetições, teclas vizinhas, datas, senhas conhecidas e o próprio nome ou e-mail são recusados, com a explicação em português. Vale no cadastro, na troca e na redefinição.
+- **Login com Google** (opcional): fluxo *authorization code* no servidor, com `state` e PKCE, em cookie assinado de 10 minutos; o `id_token` vem direto do Google por TLS e tem `aud`, `iss`, `exp` e `email_verified` conferidos. Ao ligar o Google a uma conta com e-mail **não confirmado**, a senha antiga deixa de valer e as sessões caem (proteção contra quem cadastra o e-mail de outra pessoa antes). O `next` só aceita caminhos internos.
 - **Captcha** (opcional, Cloudflare Turnstile): no login depois de 3 senhas erradas, e sempre no cadastro, no "esqueci minha senha" e nas sugestões sem login. A CSP libera só `challenges.cloudflare.com`.
 - **Login**: senhas com bcrypt, limite de tentativas por e-mail e por IP, e o bcrypt roda mesmo quando o e-mail não existe, para o tempo de resposta não revelar quais contas existem.
 
