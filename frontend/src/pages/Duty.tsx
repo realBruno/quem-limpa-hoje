@@ -5,7 +5,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api, type DutyDetail, type Feedback } from '../api'
 import { dutyWhen, shortDay } from '../dates'
 import { useApartment, useAptId, useBase } from '../hooks'
-import { Avatar, DutyStatus, ErrorBox, Loading, ProgressBar, useToast } from '../ui'
+import { DutyStatus, ErrorBox, Loading, ProgressBar, TeamAvatars, useToast, useWho } from '../ui'
 
 export function FeedbackNote({ f, canReply, onChange }: { f: Feedback; canReply: boolean; onChange: () => void }) {
   const id = useAptId()
@@ -115,6 +115,7 @@ function FeedbackForm({ detail, onDone }: { detail: DutyDetail; onDone: () => vo
 }
 
 export default function DutyPage() {
+  const who = useWho()
   const { ruleId, date } = useParams()
   const id = useAptId()
   const base = useBase()
@@ -160,9 +161,9 @@ export default function DutyPage() {
         </div>
         <p className="muted">{dutyWhen(duty.date, duty.end_date)}</p>
         <div className="row">
-          <Avatar name={duty.assignee?.name} id={duty.assignee?.membership_id} />
+          <TeamAvatars duty={duty} />
           <div className="grow">
-            <p style={{ fontWeight: 650 }}>{duty.is_mine ? 'Você' : duty.assignee?.name ?? 'Ninguém escalado'}</p>
+            <p style={{ fontWeight: 650 }}>{duty.assignee ? who(duty) : 'Ninguém escalado'}</p>
             {duty.reassigned && duty.original_assignee && (
               <p className="muted small">no lugar de {duty.original_assignee.name}</p>
             )}
@@ -174,7 +175,7 @@ export default function DutyPage() {
               </p>
             )}
           </div>
-          {duty.is_mine && duty.date >= today && !duty.cancelled && (
+          {duty.is_mine && !duty.is_partner && duty.date >= today && !duty.cancelled && (
             <Link to={`${base}/trocas/nova?rule=${duty.rule_id}&date=${duty.date}`} className="btn sm">
               <ArrowLeftRight size={16} aria-hidden /> Pedir troca
             </Link>

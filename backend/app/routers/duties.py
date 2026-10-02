@@ -35,7 +35,7 @@ from ..schemas import (
     TodayOut,
 )
 from ..views import active_count, active_member, bad_request, duty_out, get_rule, member_names
-from .feedback import about_id, feedback_out
+from .feedback import feedback_out, is_about
 
 router = APIRouter(prefix="/api/apartments/{apartment_id}", tags=["escala"])
 
@@ -48,7 +48,7 @@ MIN_MEMBERS_FOR_FEEDBACK = 3
 
 def can_check(duty: Duty, me: Membership, today: date) -> bool:
     return (
-        duty.membership_id == me.id
+        me.id in duty.people  # em dupla, qualquer uma das pessoas marca
         and not duty.cancelled
         and duty.date <= today <= duty.end_date + timedelta(days=CHECK_GRACE_DAYS)
     )
@@ -58,7 +58,7 @@ def can_give_feedback(duty: Duty, me: Membership, today: date, members: int, ano
     return (
         (members >= MIN_MEMBERS_FOR_FEEDBACK or not anonymous)
         and duty.membership_id is not None
-        and duty.membership_id != me.id
+        and me.id not in duty.people
         and not duty.cancelled
         and duty.date <= today <= duty.end_date + timedelta(days=FEEDBACK_WINDOW_DAYS)
     )
@@ -68,7 +68,7 @@ def can_move(duty: Duty, me: Membership, today: date) -> bool:
     """Quem está na vez (ou o admin) muda o dia, antes de começar a limpeza."""
     origin = duty.moved_from or duty.date
     return (
-        (duty.membership_id == me.id or me.role == Role.admin)
+        (me.id in duty.people or me.role == Role.admin)
         and not duty.cancelled
         and not (duty.moved_from and duty.reassigned)  # já trocado/coberto no dia novo
         and duty.checked == 0
@@ -128,7 +128,7 @@ def today_view(me: Membership = Depends(current_membership), db: Session = Depen
     week_end = today + timedelta(days=6)
     week = [d for d in window if today <= d.date <= week_end]
     my_next = next(
-        (d for d in window if d.membership_id == me.id and not d.cancelled and d.end_date >= today),
+        (d for d in window if me.id in d.people and not d.cancelled and d.end_date >= today),
         None,
     )
     pending = len(
@@ -152,7 +152,7 @@ def today_view(me: Membership = Depends(current_membership), db: Session = Depen
             Feedback.reply.is_(None),
         )
     ).all()
-    new_feedback = sum(1 for f in fb if about_id(db, f) == me.id)
+    new_feedback = sum(1 for f in fb if is_about(db, f, me.id))
     join_requests = 0
     if me.role == Role.admin:
         join_requests = db.scalar(
@@ -192,14 +192,17 @@ def scoreboard(me: Membership = Depends(current_membership), db: Session = Depen
     scores = {mid: ScoreOut(membership_id=mid, name=names.get(mid, "?"), points=0, done=0, missed=0) for mid in active}
     start = today - timedelta(days=SCOREBOARD_DAYS)
     for d in compute_schedule(db, me.apartment_id, start, today - timedelta(days=1)):
-        if d.cancelled or d.membership_id not in scores or d.end_date >= today:
+        if d.cancelled or d.end_date >= today:
             continue
-        s = scores[d.membership_id]
-        if d.total == 0 or d.checked >= d.total:
-            s.done += 1
-            s.points += d.rule.weight or 1
-        else:
-            s.missed += 1
+        for mid in d.people:  # em dupla, as duas pessoas pontuam
+            if mid not in scores:
+                continue
+            s = scores[mid]
+            if d.total == 0 or d.checked >= d.total:
+                s.done += 1
+                s.points += d.rule.weight or 1
+            else:
+                s.missed += 1
     # Tarefas sem dia marcado: cada "eu fiz" conta como uma limpeza feita
     logs = db.execute(
         select(TaskLog.membership_id, ScheduleRule.weight)

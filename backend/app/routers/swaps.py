@@ -84,6 +84,8 @@ def create_swap(data: SwapIn, me: Membership = Depends(current_membership), db: 
     duty = get_duty(db, rule, data.date)
     if duty is None or duty.cancelled:
         raise bad_request("Não há limpeza nessa data.")
+    if me.id in duty.partners:
+        raise bad_request("Em tarefas em dupla, quem pede a troca é a primeira pessoa da vez.")
     if duty.membership_id != me.id:
         raise bad_request("Você só pode pedir troca de um dia que é seu.")
     if data.date < today:

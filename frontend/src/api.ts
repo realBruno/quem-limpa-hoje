@@ -39,13 +39,15 @@ export interface Duty {
   date: string
   end_date: string
   assignee: Person | null
+  partners: Person[] // quem faz junto (tarefas em dupla, trio...)
   original_assignee: Person | null
   reassigned: boolean
   cancelled: boolean
   note: string | null
   checked: number
   total: number
-  is_mine: boolean
+  is_mine: boolean // estou nesta vez (sozinho ou junto)
+  is_partner: boolean // estou junto, mas a vez (e a troca) é de outra pessoa
   moved_to: string | null
   moved_from: string | null
 }
@@ -105,6 +107,7 @@ export interface Rule {
   self_pick: boolean
   auto_include_new: boolean
   weight: number
+  team_size: number
   slots: Slot[]
   next_date: string | null
   next_person: string | null

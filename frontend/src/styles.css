@@ -174,6 +174,9 @@ a.list-row:hover { background: var(--lilas-claro); }
   color: #fff;
 }
 .avatar.sm { width: 26px; height: 26px; font-size: 0.72rem; }
+/* Dupla: avatares sobrepostos */
+.avatar-stack { flex: none; display: inline-flex; }
+.avatar-stack .avatar + .avatar { margin-left: -9px; box-shadow: 0 0 0 2px var(--superficie); }
 .avatar.empty { background: var(--linha); color: var(--texto-2); }
 
 /* ---------- Controles ---------- */

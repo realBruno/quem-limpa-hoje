@@ -45,6 +45,17 @@ def about_id(db: Session, f: Feedback) -> int | None:
     return duty.membership_id if duty else None
 
 
+def is_about(db: Session, f: Feedback, membership_id: int) -> bool:
+    """O apontamento é sobre uma vez desta pessoa (sozinha ou junto, em dupla)?"""
+    if about_id(db, f) == membership_id:
+        return True
+    rule = db.get(ScheduleRule, f.rule_id)
+    if (rule.team_size or 1) == 1:
+        return False
+    duty = get_duty(db, rule, f.date)
+    return duty is not None and membership_id in duty.partners
+
+
 def feedback_out(db: Session, f: Feedback, names: dict[int, str]) -> FeedbackOut:
     rule = db.get(ScheduleRule, f.rule_id)
     item = db.get(ChecklistItem, f.item_id) if f.item_id else None
@@ -158,7 +169,7 @@ def reply(
     except ValueError as e:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Apontamento não encontrado.") from e
     f = _get_published(db, me, fid)
-    if about_id(db, f) != me.id:
+    if not is_about(db, f, me.id):
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Só quem estava na vez pode responder.")
     f.reply = data.text
     f.replied_at = clock.utcnow_naive()

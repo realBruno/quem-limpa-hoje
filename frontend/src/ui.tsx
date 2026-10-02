@@ -1,7 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import type { Duty } from './api'
-import { WEEKDAYS_SHORT, ddmm, relative, shortDay, weekday } from './dates'
+import { WEEKDAYS_SHORT, ddmm, joinPt, relative, shortDay, weekday } from './dates'
+import { useApartment } from './hooks'
 
 // ---------- Avatar ----------
 
@@ -61,6 +62,33 @@ export function Avatar({ name, id, size }: { name?: string | null; id?: number; 
   )
 }
 
+/** Todas as pessoas da vez: a da vez e quem faz junto. */
+function team(d: Duty) {
+  return d.assignee ? [d.assignee, ...d.partners] : []
+}
+
+/** Quem está na vez, com "você" primeiro: "Você", "Ana", "Você e Bia", "Ana e Bia". */
+export function useWho(): (d: Duty, capital?: boolean) => string {
+  const me = useApartment().data?.me.id
+  return (d, capital = true) => {
+    const names = team(d).map((p) => (p.membership_id === me ? 'você' : p.name))
+    names.sort((a, b) => Number(b === 'você') - Number(a === 'você'))
+    const s = names.length ? joinPt(names) : 'ninguém'
+    return capital ? s.charAt(0).toUpperCase() + s.slice(1) : s
+  }
+}
+
+/** Avatar de quem está na vez; em dupla, os avatares sobrepostos. */
+export function TeamAvatars({ duty, size }: { duty: Duty; size?: 'sm' }) {
+  const people = team(duty)
+  if (people.length <= 1) return <Avatar name={duty.assignee?.name} id={duty.assignee?.membership_id} size={size} />
+  return (
+    <span className="avatar-stack">
+      {people.map((p) => <Avatar key={p.membership_id} name={p.name} id={p.membership_id} size={size} />)}
+    </span>
+  )
+}
+
 // ---------- Progresso ----------
 
 export function ProgressRing({ done, total, size = 64 }: { done: number; total: number; size?: number }) {
@@ -113,6 +141,7 @@ export function DutyStatus({ duty, today }: { duty: Duty; today: string }) {
 // ---------- Linha de escala ----------
 
 export function DutyRow({ duty, today, base, showDate = true }: { duty: Duty; today: string; base: string; showDate?: boolean }) {
+  const who = useWho()
   const rel = relative(duty.date, today)
   const top = ['hoje', 'amanhã', 'ontem'].includes(rel) ? rel : WEEKDAYS_SHORT[weekday(duty.date)]
   const bottom = duty.end_date !== duty.date ? `${duty.date.slice(8)} a ${ddmm(duty.end_date)}` : ddmm(duty.date)
@@ -127,9 +156,9 @@ export function DutyRow({ duty, today, base, showDate = true }: { duty: Duty; to
           {bottom}
         </span>
       )}
-      <Avatar name={duty.assignee?.name} id={duty.assignee?.membership_id} size="sm" />
+      <TeamAvatars duty={duty} size="sm" />
       <span className="grow">
-        <span style={{ fontWeight: 600 }}>{duty.is_mine ? 'Você' : duty.assignee?.name ?? 'Ninguém'}</span>
+        <span style={{ fontWeight: 600 }}>{who(duty)}</span>
         <span className="muted small" style={{ display: 'block' }}>
           {duty.rule_name}
           {duty.reassigned && duty.original_assignee ? `, no lugar de ${duty.original_assignee.name}` : ''}

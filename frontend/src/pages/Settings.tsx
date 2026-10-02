@@ -17,7 +17,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { api, type Apartment, type Duty, type JoinRequest, type Member, type Recurrence, type Rule, type RuleMode, type Scoreboard, type Template } from '../api'
 import { WEEKDAYS, WEEKDAYS_SHORT, addDays, awayLabel, everyWeekday, joinPt, nthWeekday, onWeekdays, shortDay, since, spanLabel, spansOverlap } from '../dates'
 import { useApartment, useAptId, useRules } from '../hooks'
-import { Avatar, ErrorBox, Loading, useConfirm, useToast } from '../ui'
+import { Avatar, ErrorBox, Loading, useConfirm, useToast, useWho } from '../ui'
 import { useContactEnabled } from './Contact'
 
 function useInvalidate() {
@@ -301,18 +301,22 @@ function Members({ apt }: { apt: Apartment }) {
 // ---------- Regras ----------
 
 /** Uma frase do jeito que se explicaria para alguém da casa. */
+const TEAM_UNIT = ['', 'uma pessoa', 'uma dupla', 'um trio', 'um grupo de 4']
+const TEAM_LABEL = ['', '1 pessoa', '2 pessoas (dupla)', '3 pessoas (trio)', '4 pessoas']
+
 function ruleSentence(r: Rule): string {
   if (r.mode === 'fixed') return 'Cada pessoa tem os seus dias da semana, sempre os mesmos.'
   if (r.mode === 'on_demand') return 'Sem dia marcado: quem fizer aperta "Eu fiz" na tela Hoje. A vez é de quem fez menos nos últimos 30 dias.'
+  const unit = TEAM_UNIT[r.team_size] ?? 'uma pessoa'
   if (r.recurrence !== 'weekly') {
     const often = r.every === 1 ? 'Todo mês' : `A cada ${r.every} meses`
     const when = r.recurrence === 'monthly_day'
       ? r.month_day === 31 ? 'no último dia do mês' : `no dia ${r.month_day}`
       : nthWeekday(r.month_week ?? 1, r.days_of_week[0] ?? 5)
-    return `${often}, ${when}: cada vez é de uma pessoa diferente.`
+    return `${often}, ${when}: cada vez é de ${unit} diferente.`
   }
   if (r.every > 1) {
-    const turn = r.rotation_unit === 'week' ? 'uma pessoa por vez, revezando' : 'cada vez é de uma pessoa diferente'
+    const turn = r.rotation_unit === 'week' ? `${unit} por vez, revezando` : `cada vez é de ${unit} diferente`
     return `A cada ${r.every} semanas, ${onWeekdays(r.days_of_week)}: ${turn}.`
   }
   const isWeekend = (r.days_of_week.join() === '5' && r.duration_days === 2) || (r.days_of_week.join() === '5,6' && r.duration_days === 1)
@@ -326,12 +330,13 @@ function ruleSentence(r: Rule): string {
       : every.charAt(0).toUpperCase() + every.slice(1)
   const span = r.duration_days > 1 && !isWeekend && !single ? `, cada vez por ${r.duration_days} dias` : ''
   const turn = r.rotation_unit === 'occurrence'
-    ? 'cada vez é de uma pessoa diferente'
-    : r.period === 1 ? 'uma pessoa por semana, revezando' : `uma pessoa a cada ${r.period} semanas, revezando`
+    ? `cada vez é de ${unit} diferente`
+    : r.period === 1 ? `${unit} por semana, revezando` : `${unit} a cada ${r.period} semanas, revezando`
   return `${when}${span}: ${turn}.`
 }
 
 function RuleCard({ apt, rule, upcoming, onEdit }: { apt: Apartment; rule: Rule; upcoming: Duty[]; onEdit?: () => void }) {
+  const who = useWho()
   const fixedDays = rule.slots.filter((s) => s.weekday !== null).sort((a, b) => a.weekday! - b.weekday!)
   const noDay = rule.slots.filter((s) => s.weekday === null).map((s) => s.name)
   return (
@@ -361,7 +366,10 @@ function RuleCard({ apt, rule, upcoming, onEdit }: { apt: Apartment; rule: Rule;
           )}
         </>
       ) : (
-        <p className="small">Ordem: {rule.slots.map((s) => s.name).join(' → ') || 'ninguém ainda'} → e volta ao começo</p>
+        <p className="small">
+          Ordem: {rule.slots.map((s) => s.name).join(' → ') || 'ninguém ainda'} → e volta ao começo
+          {rule.team_size > 1 && <span className="muted"> · de {rule.team_size} em {rule.team_size}</span>}
+        </p>
       )}
       {upcoming.length === 0 && rule.next_date && (
         <p className="small">
@@ -374,7 +382,7 @@ function RuleCard({ apt, rule, upcoming, onEdit }: { apt: Apartment; rule: Rule;
           <div className="chips">
             {upcoming.map((d) => (
               <span key={d.date} className={`badge ${d.is_mine ? 'done' : 'soft'}`}>
-                {shortDay(d.date)} · {d.is_mine ? 'você' : d.assignee?.name ?? 'ninguém'}
+                {shortDay(d.date)} · {who(d, false)}
               </span>
             ))}
           </div>
@@ -403,6 +411,7 @@ type Draft = {
   self_pick: boolean
   auto_include_new: boolean
   weight: number
+  team_size: number
   slots: { membership_id: number; weekday: number | null }[]
 }
 
@@ -412,13 +421,13 @@ function draftFrom(r: Rule | null, templates: Template[], mode: RuleMode): Draft
       name: r.name, template_ids: r.template_ids, mode: r.mode, days_of_week: r.days_of_week,
       duration_days: r.duration_days, rotation_unit: r.rotation_unit, period: r.period,
       recurrence: r.recurrence, every: r.every, month_day: r.month_day, month_week: r.month_week,
-      self_pick: r.self_pick, auto_include_new: r.auto_include_new, weight: r.weight,
+      self_pick: r.self_pick, auto_include_new: r.auto_include_new, weight: r.weight, team_size: r.team_size,
       slots: r.slots.map((s) => ({ membership_id: s.membership_id, weekday: s.weekday })),
     }
   }
   return {
     name: '', template_ids: templates[0] ? [templates[0].id] : [], mode, days_of_week: [], duration_days: 1,
-    rotation_unit: 'week', period: 1, self_pick: true, auto_include_new: true, weight: 1, slots: [],
+    rotation_unit: 'week', period: 1, self_pick: true, auto_include_new: true, weight: 1, team_size: 1, slots: [],
     recurrence: 'weekly', every: 1, month_day: null, month_week: null,
   }
 }
@@ -581,6 +590,16 @@ function Frequency({ d, setD }: { d: Draft; setD: (f: (prev: Draft) => Draft) =>
   )
 }
 
+/** "Ana e Bia, depois Carla e Davi, e assim por diante" (as primeiras vezes, para quem monta a ordem). */
+function teamsPreview(order: string[], size: number): string {
+  const turns: string[] = []
+  for (let i = 0; turns.length < 3; i += size) {
+    turns.push(joinPt(Array.from({ length: Math.min(size, order.length) }, (_, j) => order[(i + j) % order.length])))
+    if ((i + size) % order.length === 0) break // voltou ao começo
+  }
+  return `${turns.join(', depois ')}, e assim por diante`
+}
+
 const MODE_LABEL: Record<RuleMode, string> = { rotation: 'Revezamento', fixed: 'Dia fixo por pessoa', on_demand: 'Quando precisar' }
 const MODE_HINT: Record<RuleMode, string> = {
   rotation: 'A tarefa passa de uma pessoa para a próxima, numa ordem. Bom para lixo, fim de semana, banheiro.',
@@ -738,6 +757,19 @@ function RuleEditor({ apt, rule, templates, rules, onClose }: { apt: Apartment; 
           {d.recurrence === 'weekly' && spansOverlap(d.days_of_week, d.duration_days) && (
             <p className="error-text">As vezes se sobrepõem: uma começa antes da anterior terminar. Diminua a duração ou os dias.</p>
           )}
+          <label className="field">
+            Pessoas por vez
+            <select className="input" value={d.team_size} onChange={(e) => set('team_size', Number(e.target.value))}>
+              {[1, 2, 3, 4].map((n) => <option key={n} value={n}>{TEAM_LABEL[n]}</option>)}
+            </select>
+            {d.team_size > 1 && (
+              <span className="hint">
+                Fazem juntas e qualquer uma marca a checklist. A ordem anda de {d.team_size} em {d.team_size}
+                {d.slots.length > d.team_size && <>: {teamsPreview(d.slots.map((s) => names.get(s.membership_id) ?? '?'), d.team_size)}</>}.
+                Trocas são pedidas pela primeira pessoa da vez.
+              </span>
+            )}
+          </label>
           <div className="stack" style={{ gap: 8 }}>
             <span style={{ fontWeight: 600, fontSize: '0.92rem' }}>Ordem do revezamento</span>
             <span className="hint">Depois do último, volta para o primeiro. Segure e arraste pelo ⠿ (ou use as setas) para mudar a ordem.</span>

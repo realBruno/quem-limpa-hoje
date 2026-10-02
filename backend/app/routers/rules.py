@@ -8,7 +8,7 @@ from ..db import get_db
 from ..deps import admin_membership, apartment_today, current_membership
 from ..models import ChecklistTemplate, Membership, Recurrence, Role, RuleMode, RuleSlot, ScheduleRule, TaskLog, utcnow
 from ..ondemand import COOLDOWN, UNDO_HOURS, on_demand_info
-from ..scheduling import Away, base_assignee, load_away, monday_of, never_away, occurrence_dates
+from ..scheduling import Away, base_team, load_away, monday_of, never_away, occurrence_dates
 from ..schemas import CurrentPersonIn, MyDayIn, RuleIn, RuleOut, RuleUpdate, SlotIn, SlotOut, TemplateRef
 from ..ratelimit import limiter
 from ..services import SlotSpec, current_rules, fixed_slots, set_current_person, update_rule
@@ -26,12 +26,13 @@ def _template_refs(rule: ScheduleRule) -> list[TemplateRef]:
 def _out(rule: ScheduleRule, names: dict[int, str], today, away: Away = never_away,
          me_id: int | None = None) -> RuleOut:
     # Próxima ocorrência que acontece (pula dias de quem está fora)
-    nxt, who = None, None
+    nxt, team = None, []
     for d in occurrence_dates(rule, today, today + timedelta(days=400)):
-        who = base_assignee(rule, d, away)
-        if who is not None or not rule.slots:
+        team = base_team(rule, d, away)
+        if team or not rule.slots:
             nxt = d
             break
+    who = [names.get(m, "?") for m in team]
     return RuleOut(
         id=rule.id,
         name=rule.name,
@@ -57,7 +58,8 @@ def _out(rule: ScheduleRule, names: dict[int, str], today, away: Away = never_aw
             for s in sorted(rule.slots, key=lambda s: s.position)
         ],
         next_date=nxt,
-        next_person=names.get(who) if who else None,
+        team_size=rule.team_size or 1,
+        next_person=(", ".join(who[:-1]) + " e " + who[-1] if len(who) > 1 else who[0]) if who else None,
         on_demand=on_demand_info(object_session(rule), rule, names, today, me_id, away)
         if rule.mode == RuleMode.on_demand
         else None,
@@ -173,6 +175,7 @@ def create_rule(data: RuleIn, me: Membership = Depends(admin_membership), db: Se
         self_pick=data.self_pick,
         auto_include_new=data.auto_include_new,
         weight=data.weight,
+        team_size=data.team_size if data.mode == RuleMode.rotation else 1,
     )
     specs = [SlotSpec(s.membership_id, s.weekday if data.mode == RuleMode.fixed else None) for s in data.slots]
     if data.mode == RuleMode.fixed:
@@ -200,6 +203,8 @@ def patch_rule(
     changes = {k: v for k, v in changes.items() if v is not None}
     if rule.mode == RuleMode.on_demand:
         changes = {k: v for k, v in changes.items() if k not in SCHEDULE_FIELDS | {"template_ids"}}
+    if rule.mode != RuleMode.rotation:
+        changes.pop("team_size", None)  # em dupla só no revezamento
     if "days_of_week" in changes:
         changes["days_of_week"] = sorted(set(changes["days_of_week"]))
     _validate(db, me.apartment_id, rule.mode, changes.get("template_ids"), changes.get("days_of_week"), data.slots)
