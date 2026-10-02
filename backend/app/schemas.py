@@ -244,6 +244,7 @@ class RuleIn(BaseModel):
     self_pick: bool = True
     auto_include_new: bool = True
     weight: Annotated[int, Field(ge=1, le=5)] = 1
+    team_size: Annotated[int, Field(ge=1, le=4)] = 1
     slots: list[SlotIn] = []
 
 
@@ -264,6 +265,7 @@ class RuleUpdate(BaseModel):
     self_pick: bool | None = None
     auto_include_new: bool | None = None
     weight: Annotated[int, Field(ge=1, le=5)] | None = None
+    team_size: Annotated[int, Field(ge=1, le=4)] | None = None
     slots: list[SlotIn] | None = None
 
 
@@ -298,9 +300,10 @@ class RuleOut(BaseModel):
     self_pick: bool
     auto_include_new: bool
     weight: int
+    team_size: int
     slots: list[SlotOut]
     next_date: date | None
-    next_person: str | None
+    next_person: str | None  # em dupla: "Ana e Bia"
     on_demand: "OnDemandOut | None" = None  # só nas tarefas sem dia marcado
 
 
@@ -346,13 +349,15 @@ class DutyOut(BaseModel):
     date: date
     end_date: date
     assignee: PersonRef | None
+    partners: list[PersonRef] = []  # quem faz junto (tarefas em dupla, trio...)
     original_assignee: PersonRef | None
     reassigned: bool
     cancelled: bool
     note: str | None
     checked: int
     total: int
-    is_mine: bool
+    is_mine: bool  # estou nesta vez (sozinho ou junto)
+    is_partner: bool = False  # estou junto, mas a vez (e a troca) é de outra pessoa
     moved_to: date | None = None  # esta data foi mudada para outro dia
     moved_from: date | None = None  # este dia veio de outra data
 

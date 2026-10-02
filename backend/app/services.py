@@ -43,6 +43,7 @@ RULE_FIELDS = (
     "self_pick",
     "auto_include_new",
     "weight",
+    "team_size",
 )
 
 

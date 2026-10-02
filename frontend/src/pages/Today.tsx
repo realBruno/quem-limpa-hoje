@@ -4,16 +4,17 @@ import { Link } from 'react-router-dom'
 import { api, type Duty, type Rule } from '../api'
 import { awayLabel, dutyWhen, relative, since } from '../dates'
 import { useApartment, useAptId, useBase, useRules, useToday } from '../hooks'
-import { DutyRow, ErrorBox, Loading, ProgressRing, useToast } from '../ui'
+import { DutyRow, ErrorBox, Loading, ProgressRing, useToast, useWho } from '../ui'
 
 function TodayCard({ duty, today, base, secondary }: { duty: Duty; today: string; base: string; secondary?: boolean }) {
+  const who = useWho()
   const multiDay = duty.end_date !== duty.date
   const kicker = multiDay ? `${duty.rule_name}, ${dutyWhen(duty.date, duty.end_date)}` : 'Hoje quem limpa é'
   return (
     <section className={`today ${secondary ? 'secondary' : ''}`} aria-label={`${duty.rule_name} de hoje`}>
       <div>
         <p className="today-kicker">{duty.cancelled ? 'Cancelado hoje' : kicker}</p>
-        <p className="today-name">{duty.is_mine ? 'Você' : duty.assignee?.name ?? 'Ninguém'}</p>
+        <p className="today-name">{who(duty)}</p>
         {duty.reassigned && duty.original_assignee && (
           <p className="small" style={{ marginTop: 6 }}>no lugar de {duty.original_assignee.name}</p>
         )}

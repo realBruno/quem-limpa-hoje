@@ -5,7 +5,7 @@ import { Link } from 'react-router-dom'
 import { api, type Apartment, type Duty } from '../api'
 import { WEEKDAYS, WEEKDAYS_SHORT, addDays, ddmm, mondayOf, parseDate, toIso, weekday } from '../dates'
 import { useApartment, useAptId, useBase } from '../hooks'
-import { Avatar, DutyRow, ErrorBox, Loading } from '../ui'
+import { Avatar, DutyRow, ErrorBox, Loading, TeamAvatars, useWho } from '../ui'
 
 const PAGE_DAYS = 28
 type View = 'lista' | 'semana' | 'mes'
@@ -140,6 +140,7 @@ function Nav({ label, onPrev, onNext, onToday }: { label: string; onPrev: () => 
 
 function WeekView({ apt, onlyMine }: { apt: Apartment; onlyMine: boolean }) {
   const base = useBase()
+  const who = useWho()
   const [monday, setMonday] = useState(() => mondayOf(apt.today))
   const sunday = addDays(monday, 6)
   const { q, byDay } = useDays(monday, sunday, onlyMine)
@@ -168,9 +169,9 @@ function WeekView({ apt, onlyMine }: { apt: Apartment; onlyMine: boolean }) {
                   {list.length === 0 && <span className="muted small">Ninguém</span>}
                   {list.map((d) => (
                     <Link key={`${d.rule_id}-${d.date}`} to={`${base}/dia/${d.rule_id}/${d.date}`} className="row cal-duty">
-                      <Avatar name={d.assignee?.name} id={d.assignee?.membership_id} size="sm" />
+                      <TeamAvatars duty={d} size="sm" />
                       <span>
-                        <span style={{ fontWeight: 600 }}>{d.is_mine ? 'Você' : d.assignee?.name ?? 'Ninguém'}</span>
+                        <span style={{ fontWeight: 600 }}>{who(d)}</span>
                         <span className="muted small"> · {d.rule_name}</span>
                       </span>
                     </Link>
@@ -189,6 +190,7 @@ const MONTH = new Intl.DateTimeFormat('pt-BR', { month: 'long', year: 'numeric' 
 
 function MonthView({ apt, onlyMine }: { apt: Apartment; onlyMine: boolean }) {
   const base = useBase()
+  const who = useWho()
   const [first, setFirst] = useState(() => apt.today.slice(0, 8) + '01')
   const d0 = parseDate(first)
   const last = toIso(new Date(d0.getFullYear(), d0.getMonth() + 1, 0))
@@ -202,7 +204,7 @@ function MonthView({ apt, onlyMine }: { apt: Apartment; onlyMine: boolean }) {
 
   // Legenda: quem aparece no mês, com a cor de cada um
   const people = new Map<number, string>()
-  for (const list of byDay.values()) for (const d of list) if (d.assignee) people.set(d.assignee.membership_id, d.assignee.name)
+  for (const list of byDay.values()) for (const d of list) for (const x of d.assignee ? [d.assignee, ...d.partners] : []) people.set(x.membership_id, x.name)
 
   return (
     <section className="stack">
@@ -224,13 +226,13 @@ function MonthView({ apt, onlyMine }: { apt: Apartment; onlyMine: boolean }) {
                   key={day}
                   role="gridcell"
                   className={`month-cell ${out ? 'out' : ''} ${day === apt.today ? 'today' : ''}`}
-                  aria-label={`${WEEKDAYS[weekday(day)]}, ${ddmm(day)}: ${list.map((d) => `${d.assignee?.name ?? 'ninguém'} (${d.rule_name})`).join(', ') || 'ninguém'}`}
+                  aria-label={`${WEEKDAYS[weekday(day)]}, ${ddmm(day)}: ${list.map((d) => `${who(d, false)} (${d.rule_name})`).join(', ') || 'ninguém'}`}
                 >
                   <span className="month-num">{Number(day.slice(8))}</span>
                   <div className="month-avatars">
                     {list.slice(0, 3).map((d) => (
-                      <Link key={`${d.rule_id}-${d.date}`} to={`${base}/dia/${d.rule_id}/${d.date}`} title={`${d.assignee?.name ?? 'Ninguém'}: ${d.rule_name}`}>
-                        <Avatar name={d.assignee?.name} id={d.assignee?.membership_id} size="sm" />
+                      <Link key={`${d.rule_id}-${d.date}`} to={`${base}/dia/${d.rule_id}/${d.date}`} title={`${who(d)}: ${d.rule_name}`}>
+                        <TeamAvatars duty={d} size="sm" />
                       </Link>
                     ))}
                     {list.length > 3 && <span className="muted small">+{list.length - 3}</span>}

@@ -154,11 +154,23 @@ def base_assignee(rule: ScheduleRule, d: date, away: Away = never_away) -> int |
             if slot.weekday == d.weekday():
                 return None if away(slot.membership_id, d) else slot.membership_id
         return None
+    team = base_team(rule, d, away)
+    return team[0] if team else None
+
+
+def base_team(rule: ScheduleRule, d: date, away: Away = never_away) -> list[int]:
+    """Todas as pessoas da vez. No revezamento com N pessoas por vez, a ordem
+    anda de N em N (com 3 pessoas em dupla: AB, CA, BC...). A primeira é quem
+    responde pela vez (trocas e ajustes valem para ela)."""
+    if rule.mode == RuleMode.fixed:
+        who = base_assignee(rule, d, away)
+        return [] if who is None else [who]
     ordered: Sequence = [s for s in sorted(rule.slots, key=lambda s: s.position) if not away(s.membership_id, d)]
     if not ordered:
-        return None
-    idx = (rotation_step(rule, d) + (rule.offset or 0)) % len(ordered)
-    return ordered[idx].membership_id
+        return []
+    size = max(rule.team_size or 1, 1)
+    start = rotation_step(rule, d) * size + (rule.offset or 0)
+    return [ordered[(start + j) % len(ordered)].membership_id for j in range(min(size, len(ordered)))]
 
 
 @dataclass
@@ -176,10 +188,17 @@ class Duty:
     moved_to: date | None = None
     moved_from: date | None = None
     template_names: list[str] = field(default_factory=list)
+    # Quem faz junto com a pessoa da vez (tarefas em dupla, trio...)
+    partners: list[int] = field(default_factory=list)
 
     @property
     def end_date(self) -> date:
         return self.date + timedelta(days=max(self.rule.duration_days, 1) - 1)
+
+    @property
+    def people(self) -> list[int]:
+        """Todas as pessoas desta vez: a da vez e quem faz junto."""
+        return ([] if self.membership_id is None else [self.membership_id]) + self.partners
 
     @property
     def reassigned(self) -> bool:
@@ -262,7 +281,8 @@ def compute_schedule(db: Session, apartment_id: int, start: date, end: date) -> 
         )
     }
 
-    def make(rule: ScheduleRule, d: date, original: int | None, ov: DutyOverride | None, **extra) -> Duty:
+    def make(rule: ScheduleRule, d: date, original: int | None, ov: DutyOverride | None,
+             team: Sequence[int] = (), **extra) -> Duty:
         assigned, cancelled, note = original, False, None
         if ov is not None:
             cancelled = ov.cancelled or ov.moved_to is not None
@@ -270,6 +290,7 @@ def compute_schedule(db: Session, apartment_id: int, start: date, end: date) -> 
             if ov.membership_id is not None:
                 assigned = ov.membership_id
         return Duty(
+            partners=[p for p in team[1:] if p != assigned],
             rule=rule,
             date=d,
             membership_id=assigned,
@@ -287,11 +308,12 @@ def compute_schedule(db: Session, apartment_id: int, start: date, end: date) -> 
     duties: list[Duty] = []
     for rule in rules:
         for d in occurrence_dates(rule, start, end):
-            original = base_assignee(rule, d, away)
+            team = base_team(rule, d, away)
+            original = team[0] if team else None
             ov = overrides.get((rule.id, d))
             if original is None and base_assignee(rule, d) is not None and (ov is None or ov.membership_id is None):
                 continue  # o dia era de alguém que está fora: não acontece
-            duties.append(make(rule, d, original, ov))
+            duties.append(make(rule, d, original, ov, team))
 
     # Ocorrências mudadas de dia: mesma pessoa no dia novo
     taken = {(x.rule.id, x.date) for x in duties}
@@ -299,10 +321,11 @@ def compute_schedule(db: Session, apartment_id: int, start: date, end: date) -> 
         rule = rules_by_id[mv.rule_id]
         if (rule.id, mv.moved_to) in taken:  # a regra passou a ter ocorrência nesse dia
             continue
-        original = base_assignee(rule, mv.date, away)
+        team = base_team(rule, mv.date, away)
+        original = team[0] if team else None
         who = mv.membership_id if mv.membership_id is not None else original
         here = overrides.get((rule.id, mv.moved_to))  # troca feita já no dia novo
-        duty = make(rule, mv.moved_to, who, here, moved_from=mv.date)
+        duty = make(rule, mv.moved_to, who, here, team, moved_from=mv.date)
         duty.original_membership_id = original
         duties.append(duty)
 
