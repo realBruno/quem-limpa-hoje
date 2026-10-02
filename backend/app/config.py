@@ -27,6 +27,8 @@ class Settings(BaseSettings):
     smtp_user: str = ""
     smtp_password: str = ""
     smtp_from: str = "Quem limpa hoje? <nao-responda@localhost>"
+    # Para onde vão as sugestões do formulário do app. Vazio = formulário escondido
+    feedback_to: str = ""
 
     # Limites de tentativas (em memória; em produção, mover para Redis)
     join_attempts_per_window: int = 10

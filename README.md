@@ -75,6 +75,8 @@ O app manda e-mail para confirmar a conta e para "esqueci minha senha", por SMTP
 
 **Brevo** (300 por dia no plano grátis): `SMTP_HOST=smtp-relay.brevo.com`, porta 587, usuário e chave SMTP do painel.
 
+**Sugestões dos usuários**: com `FEEDBACK_TO=seu-email@...` no `.env`, aparece no app um formulário de sugestões e comentários (em `/sugestoes`, ligado à FAQ e a Ajustes), que chega por e-mail nesse endereço, com *Responder* indo direto para quem escreveu. Sem `FEEDBACK_TO`, o formulário fica escondido.
+
 Sem `SMTP_HOST`, nada é enviado: em desenvolvimento a mensagem (com o link) aparece no log da API; em produção (`COOKIE_SECURE=true`) só um aviso, porque o link dá acesso à conta.
 
 ## Como a escala funciona por dentro

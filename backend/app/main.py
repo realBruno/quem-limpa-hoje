@@ -5,7 +5,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from .config import get_settings
-from .routers import apartments, auth, checklists, duties, feedback, rules, swaps
+from .routers import apartments, auth, checklists, contact, duties, feedback, rules, swaps
 
 _FEEDBACK_POST = re.compile(r"/api/apartments/\d+/feedback/?(\?.*)?")
 
@@ -42,7 +42,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-for r in (auth, apartments, checklists, rules, duties, swaps, feedback):
+for r in (auth, apartments, checklists, rules, duties, swaps, feedback, contact):
     app.include_router(r.router)
 
 

@@ -26,6 +26,7 @@ services:
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       SMTP_FROM: ${SMTP_FROM:-Quem limpa hoje? <nao-responda@localhost>}
+      FEEDBACK_TO: ${FEEDBACK_TO:-}
     depends_on:
       db:
         condition: service_healthy

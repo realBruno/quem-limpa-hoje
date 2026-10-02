@@ -18,6 +18,7 @@ import { api, type Apartment, type Duty, type JoinRequest, type Member, type Rul
 import { WEEKDAYS, WEEKDAYS_SHORT, addDays, awayLabel, shortDay } from '../dates'
 import { useApartment, useAptId, useRules } from '../hooks'
 import { Avatar, ErrorBox, Loading, useConfirm, useToast } from '../ui'
+import { useContactEnabled } from './Contact'
 
 function useInvalidate() {
   const id = useAptId()
@@ -856,6 +857,7 @@ function ApartmentSettings({ apt }: { apt: Apartment }) {
 
 export default function Settings() {
   const apt = useApartment()
+  const contact = useContactEnabled()
   const ask = useConfirm()
   const rules = useRules()
   const id = useAptId()
@@ -884,7 +886,10 @@ export default function Settings() {
       <Rules apt={apt.data} templates={templates.data} />
       <Checklists apt={apt.data} templates={templates.data} />
       <ApartmentSettings apt={apt.data} />
-      <Link to="/ajuda" className="btn ghost">Perguntas frequentes</Link>
+      <div className="row wrap" style={{ gap: 8 }}>
+        <Link to="/ajuda" className="btn ghost">Perguntas frequentes</Link>
+        {contact.data?.enabled && <Link to="/sugestoes" className="btn ghost">Sugestões e comentários</Link>}
+      </div>
       <button className="btn ghost danger" onClick={async () => {
         const ok = await ask({ title: 'Sair deste apartamento?', message: 'Você sai da escala a partir de hoje. Para voltar, vai precisar de um código de convite novo.', confirmText: 'Sair', danger: true })
         if (ok) leave.mutate()

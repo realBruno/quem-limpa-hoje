@@ -23,7 +23,7 @@ def is_reserved(address: str) -> bool:
     return domain in _RESERVED or domain.endswith(_RESERVED_TLDS)
 
 
-def send(to: str, subject: str, body: str) -> None:
+def send(to: str, subject: str, body: str, reply_to: str | None = None) -> None:
     s = get_settings()
     if not s.smtp_host or is_reserved(to):
         why = "endereço de teste" if s.smtp_host else "SMTP não configurado"
@@ -37,6 +37,8 @@ def send(to: str, subject: str, body: str) -> None:
     msg["From"] = s.smtp_from
     msg["To"] = to
     msg["Subject"] = subject
+    if reply_to:
+        msg["Reply-To"] = reply_to
     msg.set_content(body)
     try:
         if s.smtp_port == 465:

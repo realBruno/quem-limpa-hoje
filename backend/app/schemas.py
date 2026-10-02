@@ -51,6 +51,16 @@ class VerifyIn(BaseModel):
     token: Annotated[str, Field(max_length=2000)]
 
 
+class ContactIn(BaseModel):
+    kind: Literal["sugestao", "problema", "outro"]
+    message: Annotated[str, StringConstraints(strip_whitespace=True, min_length=5, max_length=2000)]
+    reply_to: EmailStr | None = None
+
+
+class ContactStatus(BaseModel):
+    enabled: bool
+
+
 class UserOut(ORM):
     name: str
     email: str
