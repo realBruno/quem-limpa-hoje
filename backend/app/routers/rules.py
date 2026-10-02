@@ -48,6 +48,7 @@ def _out(rule: ScheduleRule, names: dict[int, str], today, away: Away = never_aw
         valid_from=rule.valid_from,
         self_pick=rule.self_pick,
         auto_include_new=rule.auto_include_new,
+        weight=rule.weight or 1,
         slots=[
             SlotOut(membership_id=s.membership_id, name=names.get(s.membership_id, "?"), weekday=s.weekday)
             for s in sorted(rule.slots, key=lambda s: s.position)
@@ -150,6 +151,7 @@ def create_rule(data: RuleIn, me: Membership = Depends(admin_membership), db: Se
         valid_from=today,
         self_pick=data.self_pick,
         auto_include_new=data.auto_include_new,
+        weight=data.weight,
     )
     specs = [SlotSpec(s.membership_id, s.weekday if data.mode == RuleMode.fixed else None) for s in data.slots]
     if data.mode == RuleMode.fixed:

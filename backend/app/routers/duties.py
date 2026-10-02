@@ -20,7 +20,17 @@ from ..models import (
     SwapStatus,
 )
 from ..scheduling import Duty, compute_schedule, get_duty, move_options, rule_items
-from ..schemas import CheckIn, DutyDetailOut, DutyItemOut, DutyOut, MoveIn, OverrideIn, TodayOut
+from ..schemas import (
+    CheckIn,
+    DutyDetailOut,
+    DutyItemOut,
+    DutyOut,
+    MoveIn,
+    OverrideIn,
+    ScoreboardOut,
+    ScoreOut,
+    TodayOut,
+)
 from ..views import active_count, active_member, bad_request, duty_out, get_rule, member_names
 from .feedback import about_id, feedback_out
 
@@ -156,6 +166,38 @@ def today_view(me: Membership = Depends(current_membership), db: Session = Depen
         new_feedback=new_feedback,
         pending_join_requests=join_requests,
     )
+
+
+SCOREBOARD_DAYS = 30
+
+
+@router.get("/scoreboard", response_model=ScoreboardOut)
+def scoreboard(me: Membership = Depends(current_membership), db: Session = Depends(get_db)):
+    """Placar dos últimos 30 dias: pontos (peso das tarefas) das limpezas concluídas.
+
+    Concluída = checklist todo marcado (ou tarefa sem itens). Só conta o que já
+    terminou; quem está fora não é escalado, então não perde pontos.
+    """
+    today = apartment_today(me.apartment)
+    names = member_names(db, me.apartment_id)
+    active = {
+        m.id for m in db.scalars(
+            select(Membership).where(Membership.apartment_id == me.apartment_id, Membership.active.is_(True))
+        )
+    }
+    scores = {mid: ScoreOut(membership_id=mid, name=names.get(mid, "?"), points=0, done=0, missed=0) for mid in active}
+    start = today - timedelta(days=SCOREBOARD_DAYS)
+    for d in compute_schedule(db, me.apartment_id, start, today - timedelta(days=1)):
+        if d.cancelled or d.membership_id not in scores or d.end_date >= today:
+            continue
+        s = scores[d.membership_id]
+        if d.total == 0 or d.checked >= d.total:
+            s.done += 1
+            s.points += d.rule.weight or 1
+        else:
+            s.missed += 1
+    ordered = sorted(scores.values(), key=lambda s: (-s.points, s.name))
+    return ScoreboardOut(days=SCOREBOARD_DAYS, scores=ordered)
 
 
 @router.get("/duties/{rule_id}/{day}", response_model=DutyDetailOut)

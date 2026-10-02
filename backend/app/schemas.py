@@ -177,6 +177,19 @@ class MyJoinRequestOut(BaseModel):
     created_at: datetime
 
 
+class ScoreOut(BaseModel):
+    membership_id: int
+    name: str
+    points: int  # soma do peso das limpezas concluídas no período
+    done: int  # limpezas concluídas
+    missed: int  # limpezas que passaram sem o checklist completo
+
+
+class ScoreboardOut(BaseModel):
+    days: int
+    scores: list[ScoreOut]
+
+
 class RoleIn(BaseModel):
     role: Role
 
@@ -229,6 +242,7 @@ class RuleIn(BaseModel):
     anchor_date: date | None = None
     self_pick: bool = True
     auto_include_new: bool = True
+    weight: Annotated[int, Field(ge=1, le=5)] = 1
     slots: list[SlotIn] = []
 
 
@@ -248,6 +262,7 @@ class RuleUpdate(BaseModel):
     offset: Annotated[int, Field(ge=0, le=50)] | None = None
     self_pick: bool | None = None
     auto_include_new: bool | None = None
+    weight: Annotated[int, Field(ge=1, le=5)] | None = None
     slots: list[SlotIn] | None = None
 
 
@@ -281,6 +296,7 @@ class RuleOut(BaseModel):
     valid_from: date
     self_pick: bool
     auto_include_new: bool
+    weight: int
     slots: list[SlotOut]
     next_date: date | None
     next_person: str | None

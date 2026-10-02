@@ -244,6 +244,8 @@ class ScheduleRule(Base):
     self_pick: Mapped[bool] = mapped_column(Boolean, default=True)
     # Se quem entra no apartamento é incluído no fim do rodízio automaticamente
     auto_include_new: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Quanto a tarefa vale no placar (ex.: banheiro 3, lixo 1)
+    weight: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
 
     slots: Mapped[list["RuleSlot"]] = relationship(
         back_populates="rule", order_by="RuleSlot.position", cascade="all, delete-orphan"
