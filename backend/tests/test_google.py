@@ -110,6 +110,6 @@ def test_rejects_invalid_identity(google_on, bad):
 
 
 def test_next_cannot_leave_the_site(google_on):
-    for evil in ("https://malicioso.com", "//malicioso.com", "/\malicioso.com"):
+    for evil in ("https://malicioso.com", "//malicioso.com", r"/\malicioso.com"):
         r = sign_in(TestClient(app), next_path=evil)
         assert r.headers["location"] == get_settings().app_url.rstrip("/") + "/"
