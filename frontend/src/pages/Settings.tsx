@@ -14,7 +14,7 @@ import { CSS } from '@dnd-kit/utilities'
 import { ArrowDown, ArrowUp, Copy, GripVertical, Plane, Plus, RefreshCw, Trash2, X } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { api, type Apartment, type Duty, type JoinRequest, type Member, type Recurrence, type Rule, type RuleMode, type Template } from '../api'
+import { api, type Apartment, type Duty, type JoinRequest, type Member, type Recurrence, type Rule, type RuleMode, type Scoreboard, type Template } from '../api'
 import { WEEKDAYS, WEEKDAYS_SHORT, addDays, awayLabel, everyWeekday, joinPt, nthWeekday, onWeekdays, shortDay, spanLabel, spansOverlap } from '../dates'
 import { useApartment, useAptId, useRules } from '../hooks'
 import { Avatar, ErrorBox, Loading, useConfirm, useToast } from '../ui'
@@ -223,6 +223,11 @@ function Away({ apt }: { apt: Apartment }) {
 function Members({ apt }: { apt: Apartment }) {
   const isAdmin = apt.me.role === 'admin'
   const ask = useConfirm()
+  const board = useQuery({
+    queryKey: ['apt', apt.id, 'scoreboard'],
+    queryFn: () => api.get<Scoreboard>(`/apartments/${apt.id}/scoreboard`),
+  })
+  const scores = new Map(board.data?.scores.map((s) => [s.membership_id, s]))
   const [suspending, setSuspending] = useState<number | null>(null)
   const setRole = useAction((b) => {
     const { m, role } = b as { m: number; role: string }
@@ -238,6 +243,15 @@ function Members({ apt }: { apt: Apartment }) {
             <Avatar name={m.name} id={m.id} />
             <div className="grow">
               <p style={{ fontWeight: 600 }}>{m.id === apt.me.id ? `${m.name} (você)` : m.name}</p>
+              {scores.get(m.id) && (
+                <p className="small">
+                  <strong>{scores.get(m.id)!.points} {scores.get(m.id)!.points === 1 ? 'ponto' : 'pontos'}</strong>
+                  <span className="muted">
+                    {' '}nos últimos {board.data!.days} dias · {scores.get(m.id)!.done} {scores.get(m.id)!.done === 1 ? 'limpeza feita' : 'limpezas feitas'}
+                    {scores.get(m.id)!.missed > 0 && `, ${scores.get(m.id)!.missed} sem concluir`}
+                  </span>
+                </p>
+              )}
               <p className="muted small">
                 {m.role === 'admin' ? 'Admin. ' : ''}
                 {m.covered_for_others || m.was_covered
@@ -351,7 +365,10 @@ function RuleCard({ apt, rule, upcoming, onEdit }: { apt: Apartment; rule: Rule;
           </div>
         </div>
       )}
-      <p className="muted small">{rule.templates.length === 1 ? 'Checklist' : 'Checklists'}: {rule.templates.map((t) => t.name).join(' + ')}</p>
+      <p className="muted small">
+        {rule.templates.length === 1 ? 'Checklist' : 'Checklists'}: {rule.templates.map((t) => t.name).join(' + ')}
+        {' · '}vale {rule.weight} {rule.weight === 1 ? 'ponto' : 'pontos'}
+      </p>
     </div>
   )
 }
@@ -370,6 +387,7 @@ type Draft = {
   period: number
   self_pick: boolean
   auto_include_new: boolean
+  weight: number
   slots: { membership_id: number; weekday: number | null }[]
 }
 
@@ -379,13 +397,13 @@ function draftFrom(r: Rule | null, templates: Template[], mode: RuleMode): Draft
       name: r.name, template_ids: r.template_ids, mode: r.mode, days_of_week: r.days_of_week,
       duration_days: r.duration_days, rotation_unit: r.rotation_unit, period: r.period,
       recurrence: r.recurrence, every: r.every, month_day: r.month_day, month_week: r.month_week,
-      self_pick: r.self_pick, auto_include_new: r.auto_include_new,
+      self_pick: r.self_pick, auto_include_new: r.auto_include_new, weight: r.weight,
       slots: r.slots.map((s) => ({ membership_id: s.membership_id, weekday: s.weekday })),
     }
   }
   return {
     name: '', template_ids: templates[0] ? [templates[0].id] : [], mode, days_of_week: [], duration_days: 1,
-    rotation_unit: 'week', period: 1, self_pick: true, auto_include_new: true, slots: [],
+    rotation_unit: 'week', period: 1, self_pick: true, auto_include_new: true, weight: 1, slots: [],
     recurrence: 'weekly', every: 1, month_day: null, month_week: null,
   }
 }
@@ -755,6 +773,13 @@ function RuleEditor({ apt, rule, templates, rules, onClose }: { apt: Apartment; 
         </div>
       )}
       <label className="row small"><input type="checkbox" checked={d.auto_include_new} onChange={(e) => set('auto_include_new', e.target.checked)} /> Incluir automaticamente quem entrar no apartamento</label>
+      <label className="field">
+        Quanto vale no placar
+        <select className="input" value={d.weight} onChange={(e) => set('weight', Number(e.target.value))}>
+          {[1, 2, 3, 4, 5].map((n) => <option key={n} value={n}>{n === 1 ? '1 ponto' : `${n} pontos`}</option>)}
+        </select>
+        <span className="hint">Tarefas mais pesadas valem mais (ex.: banheiro 3, lixo 1). O placar soma as limpezas concluídas dos últimos 30 dias.</span>
+      </label>
 
       {rule && <p className="hint">Mudanças valem a partir de hoje. O histórico fica como estava.</p>}
       {error && <p className="error-text" role="alert">{error}</p>}

@@ -104,6 +104,7 @@ export interface Rule {
   valid_from: string
   self_pick: boolean
   auto_include_new: boolean
+  weight: number
   slots: Slot[]
   next_date: string | null
   next_person: string | null
@@ -173,3 +174,6 @@ export const api = {
   patch: <T>(path: string, body?: unknown) => request<T>('PATCH', path, body ?? {}),
   del: <T>(path: string) => request<T>('DELETE', path),
 }
+
+export interface Score { membership_id: number; name: string; points: number; done: number; missed: number }
+export interface Scoreboard { days: number; scores: Score[] }

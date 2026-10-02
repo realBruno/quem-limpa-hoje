@@ -41,6 +41,7 @@ RULE_FIELDS = (
     "anchor_date",
     "self_pick",
     "auto_include_new",
+    "weight",
 )
 
 
