@@ -464,20 +464,30 @@ def test_feedback_is_rate_limited_per_day(republica):
     assert p["Carla"].post(f"{base}/feedback", json=body).status_code == 201
 
 
-def test_feedback_posts_are_not_access_logged():
+def test_feedback_posts_are_not_access_logged(republica):
     import logging
+    import pathlib
+    import re
 
     from app.main import HideFeedbackPosts
+
+    apt_id = republica["apt"]["id"]  # id público de verdade (ex.: k3Xq9vB2mTzA), não um número
 
     def record(method, path):
         return logging.LogRecord("uvicorn.access", logging.INFO, "", 0, '%s - "%s %s HTTP/%s" %d',
                                  ("10.0.0.7:5000", method, path, "1.1", 201), None)
 
     f = HideFeedbackPosts()
-    assert not f.filter(record("POST", "/api/apartments/3/feedback"))
-    assert f.filter(record("GET", "/api/apartments/3/feedback"))
-    assert f.filter(record("POST", "/api/apartments/3/feedback/abc/reply"))
+    assert not f.filter(record("POST", f"/api/apartments/{apt_id}/feedback"))
+    assert f.filter(record("GET", f"/api/apartments/{apt_id}/feedback"))
+    assert f.filter(record("POST", f"/api/apartments/{apt_id}/feedback/abc/reply"))
     assert f.filter(record("POST", "/api/auth/login"))
+
+    # O filtro do nginx precisa casar o mesmo caminho
+    conf = (pathlib.Path(__file__).parents[2] / "frontend" / "nginx.conf").read_text(encoding="utf-8")
+    pattern = re.search(r'"~(\^POST [^"]+)" 0;', conf).group(1)
+    assert re.search(pattern, f"POST /api/apartments/{apt_id}/feedback")
+    assert not re.search(pattern, f"GET /api/apartments/{apt_id}/feedback")
 
 
 def test_admin_can_hide_feedback(republica):

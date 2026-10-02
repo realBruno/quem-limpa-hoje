@@ -7,7 +7,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from .config import get_settings
 from .routers import apartments, auth, checklists, contact, duties, feedback, rules, swaps
 
-_FEEDBACK_POST = re.compile(r"/api/apartments/\d+/feedback/?(\?.*)?")
+# Qualquer id de apartamento (hoje é o id público aleatório, ex.: k3Xq9vB2mTzA)
+_FEEDBACK_POST = re.compile(r"/api/apartments/[^/]+/feedback/?(\?.*)?")
 
 
 class HideFeedbackPosts(logging.Filter):
