@@ -15,7 +15,7 @@ import { ArrowDown, ArrowUp, Copy, GripVertical, Plane, Plus, RefreshCw, Trash2,
 import { useState, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { api, type Apartment, type Duty, type JoinRequest, type Member, type Rule, type RuleMode, type Template } from '../api'
-import { WEEKDAYS, WEEKDAYS_SHORT, addDays, awayLabel, everyWeekday, joinPt, shortDay } from '../dates'
+import { WEEKDAYS, WEEKDAYS_SHORT, addDays, awayLabel, everyWeekday, joinPt, shortDay, spanLabel, spansOverlap } from '../dates'
 import { useApartment, useAptId, useRules } from '../hooks'
 import { Avatar, ErrorBox, Loading, useConfirm, useToast } from '../ui'
 import { useContactEnabled } from './Contact'
@@ -291,8 +291,14 @@ function ruleSentence(r: Rule): string {
   if (r.mode === 'fixed') return 'Cada pessoa tem os seus dias da semana, sempre os mesmos.'
   const isWeekend = (r.days_of_week.join() === '5' && r.duration_days === 2) || (r.days_of_week.join() === '5,6' && r.duration_days === 1)
   const every = everyWeekday(r.days_of_week)
-  const when = isWeekend ? 'Todo fim de semana (sábado e domingo)' : every.charAt(0).toUpperCase() + every.slice(1)
-  const span = r.duration_days > 1 && !isWeekend ? `, durando ${r.duration_days} dias` : ''
+  const single = r.days_of_week.length === 1 && r.duration_days > 1
+  // "Todo fim de semana", "De segunda a quarta", "Toda segunda e quinta, cada vez por 2 dias"
+  const when = isWeekend
+    ? 'Todo fim de semana (sábado e domingo)'
+    : single
+      ? `Toda semana, de ${spanLabel(r.days_of_week[0], r.duration_days)}`
+      : every.charAt(0).toUpperCase() + every.slice(1)
+  const span = r.duration_days > 1 && !isWeekend && !single ? `, cada vez por ${r.duration_days} dias` : ''
   const turn = r.rotation_unit === 'occurrence'
     ? 'cada vez é de uma pessoa diferente'
     : r.period === 1 ? 'uma pessoa por semana, revezando' : `uma pessoa a cada ${r.period} semanas, revezando`
@@ -536,9 +542,9 @@ function RuleEditor({ apt, rule, templates, rules, onClose }: { apt: Apartment; 
           </div>
           <div className="row wrap" style={{ alignItems: 'flex-end' }}>
             <label className="field grow">
-              Quantos dias seguidos
+              Cada vez dura
               <select className="input" value={d.duration_days} onChange={(e) => set('duration_days', Number(e.target.value))}>
-                {[1, 2, 3, 7].map((n) => <option key={n} value={n}>{n === 1 ? '1 dia' : `${n} dias`}</option>)}
+                {[1, 2, 3, 4, 5, 6, 7].map((n) => <option key={n} value={n}>{n === 1 ? '1 dia' : `${n} dias seguidos`}</option>)}
               </select>
             </label>
             <label className="field grow">
@@ -557,8 +563,16 @@ function RuleEditor({ apt, rule, templates, rules, onClose }: { apt: Apartment; 
             {d.rotation_unit === 'occurrence'
               ? 'Cada dia marcado é de uma pessoa diferente (ex.: lixo seg, qua e sex: três pessoas na semana).'
               : 'A mesma pessoa cuida de todos os dias marcados naquela semana; na semana seguinte, passa para a próxima.'}
-            {d.duration_days > 1 ? ` Cada vez dura ${d.duration_days} dias a partir do dia marcado (fim de semana = sábado, 2 dias).` : ''}
           </p>
+          {d.days_of_week.length > 0 && (
+            <p className="hint">
+              Cada vez cobre: <strong>{[...d.days_of_week].sort((a, b) => a - b).map((wd) => spanLabel(wd, d.duration_days)).join('; ')}</strong>.
+              {d.days_of_week.length === 1 && d.days_of_week[0] === 5 && d.duration_days === 1 && ' Para o fim de semana inteiro numa vez só, escolha 2 dias.'}
+            </p>
+          )}
+          {spansOverlap(d.days_of_week, d.duration_days) && (
+            <p className="error-text">As vezes se sobrepõem: uma começa antes da anterior terminar. Diminua a duração ou os dias.</p>
+          )}
           <div className="stack" style={{ gap: 8 }}>
             <span style={{ fontWeight: 600, fontSize: '0.92rem' }}>Ordem do revezamento</span>
             <span className="hint">Depois do último, volta para o primeiro. Segure e arraste pelo ⠿ (ou use as setas) para mudar a ordem.</span>

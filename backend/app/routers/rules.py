@@ -53,6 +53,16 @@ def _out(rule: ScheduleRule, names: dict[int, str], today, away: Away = never_aw
     )
 
 
+def _check_overlap(mode: RuleMode, days: list[int], duration: int) -> None:
+    """Num revezamento, uma vez não pode começar antes da anterior terminar."""
+    if mode != RuleMode.rotation or not days:
+        return
+    starts = sorted(set(days))
+    gaps = [b - a for a, b in zip(starts, starts[1:])] + [starts[0] + 7 - starts[-1]]
+    if min(gaps) < duration:
+        raise bad_request("As vezes se sobrepõem: uma começa antes da anterior terminar. Diminua a duração ou os dias.")
+
+
 def _validate(db: Session, apartment_id: int, mode: RuleMode, template_ids: list[int] | None,
               days: list[int] | None, slots: list[SlotIn] | None) -> None:
     if template_ids is not None:
@@ -88,6 +98,7 @@ def list_rules(me: Membership = Depends(current_membership), db: Session = Depen
 @router.post("", response_model=RuleOut, status_code=status.HTTP_201_CREATED)
 def create_rule(data: RuleIn, me: Membership = Depends(admin_membership), db: Session = Depends(get_db)):
     _validate(db, me.apartment_id, data.mode, data.template_ids, data.days_of_week, data.slots)
+    _check_overlap(data.mode, data.days_of_week, data.duration_days)
     today = apartment_today(me.apartment)
     rule = ScheduleRule(
         apartment_id=me.apartment_id,
@@ -129,6 +140,7 @@ def patch_rule(
     if "days_of_week" in changes:
         changes["days_of_week"] = sorted(set(changes["days_of_week"]))
     _validate(db, me.apartment_id, rule.mode, changes.get("template_ids"), changes.get("days_of_week"), data.slots)
+    _check_overlap(rule.mode, changes.get("days_of_week", rule.days_of_week), changes.get("duration_days", rule.duration_days))
     slots = None
     if data.slots is not None:
         slots = [
