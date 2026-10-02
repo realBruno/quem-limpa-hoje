@@ -63,7 +63,10 @@ export default function Home({ user }: { user: User }) {
     <div className="shell stack-lg">
       <header className="topbar">
         <span className="brand">Quem limpa hoje?</span>
-        <button className="btn ghost sm" onClick={logout}><LogOut size={16} aria-hidden /> Sair</button>
+        <div className="row" style={{ gap: 4 }}>
+          <Link to="/ajuda" className="btn ghost sm">Ajuda</Link>
+          <button className="btn ghost sm" onClick={logout}><LogOut size={16} aria-hidden /> Sair</button>
+        </div>
       </header>
 
       {!user.email_verified && <VerifyBanner email={user.email} />}

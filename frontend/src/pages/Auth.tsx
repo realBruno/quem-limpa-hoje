@@ -1,5 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useState, type FormEvent } from 'react'
+import { Link } from 'react-router-dom'
 import { api } from '../api'
 
 export default function Auth() {
@@ -98,6 +99,7 @@ export default function Auth() {
             )}
           </form>
         )}
+        <Link to="/ajuda" className="muted small" style={{ textAlign: 'center' }}>Perguntas frequentes</Link>
       </div>
     </main>
   )
