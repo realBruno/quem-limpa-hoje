@@ -228,7 +228,8 @@ class SlotIn(BaseModel):
 
 class RuleIn(BaseModel):
     name: Name
-    template_ids: Annotated[list[int], Field(min_length=1, max_length=10)]
+    # Pelo menos uma, menos nas tarefas sem dia marcado (que não têm checklist)
+    template_ids: Annotated[list[int], Field(max_length=10)] = []
     mode: RuleMode
     days_of_week: list[Weekday] = []
     duration_days: Annotated[int, Field(ge=1, le=7)] = 1
@@ -300,6 +301,7 @@ class RuleOut(BaseModel):
     slots: list[SlotOut]
     next_date: date | None
     next_person: str | None
+    on_demand: "OnDemandOut | None" = None  # só nas tarefas sem dia marcado
 
 
 class MyDayIn(BaseModel):
@@ -318,6 +320,23 @@ class CurrentPersonIn(BaseModel):
 class PersonRef(BaseModel):
     membership_id: int
     name: str
+
+
+class DoneCount(BaseModel):
+    membership_id: int
+    name: str
+    count: int  # vezes nos últimos 30 dias
+
+
+class OnDemandOut(BaseModel):
+    suggested: PersonRef | None  # quem fez menos vezes (empate: há mais tempo)
+    last_name: str | None
+    last_at: datetime | None
+    counts: list[DoneCount]
+    my_recent_log_id: int | None  # meu último "eu fiz" das últimas 24 h (para desfazer)
+
+
+RuleOut.model_rebuild()
 
 
 class DutyOut(BaseModel):

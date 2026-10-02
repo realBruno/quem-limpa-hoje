@@ -21,6 +21,7 @@ from .models import (
     ScheduleRule,
     SwapRequest,
     SwapStatus,
+    TaskLog,
 )
 from .scheduling import Away, base_assignee, never_away, occurrence_dates
 from .security import generate_invite_code
@@ -175,6 +176,8 @@ def _migrate_future(db: Session, old_id: int, new_id: int, today: date) -> None:
             )
         )
     )
+    # "Eu fiz" não é histórico da escala: é a conta corrente da tarefa, vai inteira junto
+    db.execute(update(TaskLog).where(TaskLog.rule_id == old_id).values(rule_id=new_id))
     for model in (DutyOverride, DutyCheck, Feedback):
         db.execute(
             update(model)

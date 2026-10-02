@@ -5,11 +5,12 @@ import { useContactEnabled } from './Contact'
 
 const FAQ: { q: string; a: ReactNode }[] = [
   {
-    q: 'Qual a diferença entre dia fixo e revezamento?',
+    q: 'Qual a diferença entre dia fixo, revezamento e "quando precisar"?',
     a: (
       <>
         <p><strong>Dia fixo</strong>: cada pessoa tem os seus dias da semana, sempre os mesmos (ex.: limpeza geral, cada um com um ou mais dias). Em <em>Ajustes → Seus dias de limpeza</em>, marque quantos quiser.</p>
         <p><strong>Revezamento</strong>: a tarefa passa de uma pessoa para a próxima, numa ordem (ex.: fim de semana, banheiro, lixo). Depois do último, volta para o primeiro.</p>
+        <p><strong>Quando precisar</strong>: a tarefa não tem dia (ex.: comprar papel higiênico, trocar o filtro). Quem fizer aperta <em>Eu fiz</em> na tela Hoje, e a vez sugerida passa para quem fez menos nos últimos 30 dias. Errou? Dá para desfazer em até 24 horas.</p>
         <p>Em <em>Ajustes → Tarefas da casa</em> aparecem as próximas vezes de cada tarefa, com nome.</p>
       </>
     ),
