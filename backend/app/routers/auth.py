@@ -5,7 +5,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request,
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .. import clock, mailer
+from .. import captcha, clock, mailer
 from ..config import get_settings
 from ..db import get_db
 from ..deps import apartment_today, current_user
@@ -15,6 +15,7 @@ from ..ratelimit import limiter
 from ..services import remove_member
 from ..schemas import (
     AccountDeleteIn,
+    CaptchaConfig,
     ForgotIn,
     LoginIn,
     PasswordChangeIn,
@@ -74,8 +75,17 @@ def _set_session(response: Response, user: User) -> None:
     )
 
 
+@router.get("/captcha", response_model=CaptchaConfig)
+def captcha_config():
+    s = get_settings()
+    return CaptchaConfig(site_key=s.turnstile_site_key if captcha.enabled() else None)
+
+
 @router.post("/register", response_model=UserOut, status_code=status.HTTP_201_CREATED)
-def register(data: RegisterIn, response: Response, tasks: BackgroundTasks, db: Session = Depends(get_db)):
+def register(
+    data: RegisterIn, request: Request, response: Response, tasks: BackgroundTasks, db: Session = Depends(get_db)
+):
+    captcha.require(data.captcha, request.client.host if request.client else None)
     email = data.email.lower()
     _ensure_strong(data.password, data.name, email)
     if db.scalar(select(User).where(User.email == email)):
@@ -103,12 +113,20 @@ def login(data: LoginIn, request: Request, response: Response, db: Session = Dep
     )
     if not allowed:
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Muitas tentativas. Espere alguns minutos.")
+    # Depois de algumas senhas erradas (no e-mail ou no IP), pede captcha ANTES de
+    # conferir a senha: sem resolver, não dá para continuar testando senhas
+    fails = max(limiter.count(f"login-fail:{email}", window), limiter.count(f"login-fail-ip:{ip}", window))
+    if fails >= captcha.LOGIN_FAILURES_BEFORE_CAPTCHA:
+        captcha.require(data.captcha, ip)
     user = db.scalar(select(User).where(User.email == email))
     # Sempre roda o bcrypt, para o tempo de resposta não revelar se o e-mail existe
     ok = verify_password(data.password, user.password_hash if user else DUMMY_HASH)
     if not user or not ok:
+        limiter.hit(f"login-fail:{email}", 10**6, window)
+        limiter.hit(f"login-fail-ip:{ip}", 10**6, window)
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "E-mail ou senha incorretos.")
     limiter.reset(f"login:{email}:{ip}")
+    limiter.reset(f"login-fail:{email}")
     _set_session(response, user)
     return user
 
@@ -158,6 +176,7 @@ def forgot_password(data: ForgotIn, request: Request, tasks: BackgroundTasks, db
         f"forgot-ip:{ip}", 20, s.rate_window_seconds
     ):
         raise _too_many()
+    captcha.require(data.captcha, ip)
     user = db.scalar(select(User).where(User.email == email))
     if user is None:
         return

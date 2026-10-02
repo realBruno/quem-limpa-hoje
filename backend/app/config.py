@@ -30,6 +30,10 @@ class Settings(BaseSettings):
     # Para onde vão as sugestões do formulário do app. Vazio = formulário escondido
     feedback_to: str = ""
 
+    # Captcha (Cloudflare Turnstile). Vazio = desligado (ver captcha.py)
+    turnstile_site_key: str = ""
+    turnstile_secret_key: str = ""
+
     # Limites de tentativas (em memória; em produção, mover para Redis)
     join_attempts_per_window: int = 10
     login_attempts_per_window: int = 10

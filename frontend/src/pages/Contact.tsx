@@ -3,6 +3,7 @@ import { useMutation, useQuery } from '@tanstack/react-query'
 import { useState, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { api, type User } from '../api'
+import { Captcha, useCaptchaKey } from '../captcha'
 import { ErrorBox, Loading } from '../ui'
 
 type Kind = 'sugestao' | 'problema' | 'outro'
@@ -16,18 +17,23 @@ export default function Contact() {
   const status = useContactEnabled()
   const me = useQuery({ queryKey: ['me'], queryFn: () => api.get<User>('/auth/me'), retry: false })
   const [kind, setKind] = useState<Kind>('sugestao')
+  const siteKey = useCaptchaKey()
+  const [token, setToken] = useState<string | null>(null)
+  const [captchaRun, setCaptchaRun] = useState(0)
   const send = useMutation({
     mutationFn: (body: object) => api.post<{ message: string }>('/contact', body),
+    onSettled: () => { setToken(null); setCaptchaRun((n) => n + 1) },
   })
 
   function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
     const form = new FormData(e.currentTarget)
     const replyTo = String(form.get('reply_to') || '').trim()
-    send.mutate({ kind, message: String(form.get('message')), reply_to: replyTo || null })
+    send.mutate({ kind, message: String(form.get('message')), reply_to: replyTo || null, captcha: token })
   }
 
   const user = me.data
+  const showCaptcha = !!siteKey && !user  // logado não precisa provar que não é robô
   return (
     <main className="shell stack-lg">
       <header className="topbar">
@@ -69,8 +75,9 @@ export default function Contact() {
             <input className="input" name="reply_to" type="email" autoComplete="email" placeholder={user?.email ?? 'voce@email.com'} />
             {user && <span className="hint">Vazio: respondemos em {user.email}.</span>}
           </label>
+          {showCaptcha && <Captcha key={captchaRun} siteKey={siteKey!} onToken={setToken} />}
           {send.error && <ErrorBox error={send.error} />}
-          <button className="btn primary" disabled={send.isPending}>Enviar</button>
+          <button className="btn primary" disabled={send.isPending || (showCaptcha && !token)}>Enviar</button>
         </form>
       )}
     </main>

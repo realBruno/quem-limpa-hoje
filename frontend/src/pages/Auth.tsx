@@ -1,7 +1,8 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
-import { api } from '../api'
+import { api, ApiError } from '../api'
+import { Captcha, useCaptchaKey } from '../captcha'
 
 export default function Auth() {
   const qc = useQueryClient()
@@ -9,24 +10,34 @@ export default function Auth() {
   const [error, setError] = useState('')
   const [sentTo, setSentTo] = useState('')
   const [busy, setBusy] = useState(false)
+  // Captcha: sempre no cadastro e no "esqueci a senha"; no login, só depois que o servidor pedir
+  const siteKey = useCaptchaKey()
+  const [loginNeedsCaptcha, setLoginNeedsCaptcha] = useState(false)
+  const [token, setToken] = useState<string | null>(null)
+  const [captchaRun, setCaptchaRun] = useState(0)
+  const showCaptcha = !!siteKey && (mode !== 'login' || loginNeedsCaptcha)
 
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
-    const form = Object.fromEntries(new FormData(e.currentTarget))
+    const form = Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>
     setBusy(true)
     setError('')
     try {
       if (mode === 'forgot') {
-        await api.post('/auth/forgot', { email: form.email })
+        await api.post('/auth/forgot', { email: form.email, captcha: token })
         setSentTo(String(form.email))
       } else {
-        await api.post(mode === 'login' ? '/auth/login' : '/auth/register', form)
+        await api.post(mode === 'login' ? '/auth/login' : '/auth/register', { ...form, captcha: token })
         await qc.invalidateQueries()
       }
     } catch (err) {
+      if (err instanceof ApiError && err.status === 428) setLoginNeedsCaptcha(true)
       setError(err instanceof Error ? err.message : 'Algo deu errado.')
     } finally {
       setBusy(false)
+      // O token só vale uma vez: um desafio novo para a próxima tentativa
+      setToken(null)
+      setCaptchaRun((n) => n + 1)
     }
   }
 
@@ -87,8 +98,9 @@ export default function Auth() {
                 {mode === 'register' && <span className="hint">Pelo menos 8 caracteres. Evite sequências (1234), datas e palavras óbvias; uma frase curta funciona bem.</span>}
               </label>
             )}
+            {showCaptcha && <Captcha key={`${mode}-${captchaRun}`} siteKey={siteKey!} onToken={setToken} />}
             {error && <p className="error-text" role="alert">{error}</p>}
-            <button className="btn primary block" disabled={busy}>
+            <button className="btn primary block" disabled={busy || (showCaptcha && !token)}>
               {mode === 'login' ? 'Entrar' : mode === 'register' ? 'Criar conta' : 'Enviar link'}
             </button>
             {mode === 'login' && (
