@@ -1,6 +1,7 @@
 // Perguntas frequentes. Abre com ou sem login (em /ajuda).
 import type { ReactNode } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
+import { useContactEnabled } from './Contact'
 
 const FAQ: { q: string; a: ReactNode }[] = [
   {
@@ -98,6 +99,7 @@ const FAQ: { q: string; a: ReactNode }[] = [
 
 export default function Help() {
   const navigate = useNavigate()
+  const contact = useContactEnabled()
   return (
     <main className="shell stack-lg">
       <header className="topbar">
@@ -115,7 +117,12 @@ export default function Help() {
           </details>
         ))}
       </div>
-      <p className="muted small">Não achou o que procurava? Fale com quem administra o seu apartamento.</p>
+      <p className="muted small">
+        Não achou o que procurava?{' '}
+        {contact.data?.enabled
+          ? <Link to="/sugestoes">Mande uma mensagem</Link>
+          : 'Fale com quem administra o seu apartamento.'}
+      </p>
     </main>
   )
 }

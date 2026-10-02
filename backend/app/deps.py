@@ -11,11 +11,18 @@ from .models import Apartment, Membership, Role, User
 from .security import decode_token
 
 
-def current_user(request: Request, db: Session = Depends(get_db)) -> User:
+def optional_user(request: Request, db: Session = Depends(get_db)) -> User | None:
+    """Quem está logado, ou None (para rotas que funcionam com e sem login)."""
     token = request.cookies.get(get_settings().cookie_name)
     claims = decode_token(token) if token else None
     user = db.get(User, claims[0]) if claims else None
     if user is None or user.session_version != claims[1]:
+        return None
+    return user
+
+
+def current_user(user: User | None = Depends(optional_user)) -> User:
+    if user is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Faça login para continuar.")
     return user
 

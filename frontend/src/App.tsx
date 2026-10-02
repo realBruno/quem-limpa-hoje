@@ -6,6 +6,7 @@ import Auth from './pages/Auth'
 import { ResetPassword, VerifyEmail } from './pages/EmailLinks'
 import DutyPage from './pages/Duty'
 import FeedbackPage from './pages/Feedback'
+import Contact from './pages/Contact'
 import Help from './pages/Help'
 import Home from './pages/Home'
 import NewSwap from './pages/NewSwap'
@@ -21,6 +22,7 @@ export default function App() {
   if (pathname === '/verificar-email') return <VerifyEmail />
   // Ajuda: também abre sem login
   if (pathname === '/ajuda') return <Help />
+  if (pathname === '/sugestoes') return <Contact />
   return <LoggedIn />
 }
 

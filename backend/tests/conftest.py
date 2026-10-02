@@ -79,5 +79,5 @@ def outbox(monkeypatch):
     from app import mailer
 
     sent = []
-    monkeypatch.setattr(mailer, "send", lambda to, subject, body: sent.append((to, subject, body)))
+    monkeypatch.setattr(mailer, "send", lambda to, subject, body, reply_to=None: sent.append((to, subject, body)))
     return sent
