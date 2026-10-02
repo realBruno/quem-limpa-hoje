@@ -53,6 +53,12 @@ class RotationUnit(str, enum.Enum):
     occurrence = "occurrence"  # passa a cada ocorrência (ex.: lixo diário)
 
 
+class Recurrence(str, enum.Enum):
+    weekly = "weekly"  # nos dias da semana marcados, a cada `every` semanas
+    monthly_day = "monthly_day"  # a cada `every` meses, no dia `month_day` (31 = último dia)
+    monthly_weekday = "monthly_weekday"  # a cada `every` meses, no `month_week`-ésimo dia da semana (-1 = último)
+
+
 class SwapKind(str, enum.Enum):
     swap = "swap"  # troca de dias entre duas pessoas
     cover = "cover"  # alguém cobre o dia de outra pessoa
@@ -221,6 +227,11 @@ class ScheduleRule(Base):
     days_of_week: Mapped[list[int]] = mapped_column(JSON, default=list)
     # Quantos dias a ocorrência cobre (ex.: fim de semana = sábado + domingo = 2)
     duration_days: Mapped[int] = mapped_column(Integer, default=1)
+    # Com que frequência acontece (ver Recurrence). Semanal, a cada `every` semanas, é o padrão
+    recurrence: Mapped[Recurrence] = mapped_column(_enum(Recurrence), default=Recurrence.weekly, server_default="weekly")
+    every: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    month_day: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    month_week: Mapped[int | None] = mapped_column(Integer, nullable=True)
     rotation_unit: Mapped[RotationUnit] = mapped_column(
         _enum(RotationUnit), default=RotationUnit.week
     )

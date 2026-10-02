@@ -14,8 +14,8 @@ import { CSS } from '@dnd-kit/utilities'
 import { ArrowDown, ArrowUp, Copy, GripVertical, Plane, Plus, RefreshCw, Trash2, X } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { api, type Apartment, type Duty, type JoinRequest, type Member, type Rule, type RuleMode, type Template } from '../api'
-import { WEEKDAYS, WEEKDAYS_SHORT, addDays, awayLabel, everyWeekday, joinPt, shortDay, spanLabel, spansOverlap } from '../dates'
+import { api, type Apartment, type Duty, type JoinRequest, type Member, type Recurrence, type Rule, type RuleMode, type Template } from '../api'
+import { WEEKDAYS, WEEKDAYS_SHORT, addDays, awayLabel, everyWeekday, joinPt, nthWeekday, onWeekdays, shortDay, spanLabel, spansOverlap } from '../dates'
 import { useApartment, useAptId, useRules } from '../hooks'
 import { Avatar, ErrorBox, Loading, useConfirm, useToast } from '../ui'
 import { useContactEnabled } from './Contact'
@@ -289,6 +289,17 @@ function Members({ apt }: { apt: Apartment }) {
 /** Uma frase do jeito que se explicaria para alguém da casa. */
 function ruleSentence(r: Rule): string {
   if (r.mode === 'fixed') return 'Cada pessoa tem os seus dias da semana, sempre os mesmos.'
+  if (r.recurrence !== 'weekly') {
+    const often = r.every === 1 ? 'Todo mês' : `A cada ${r.every} meses`
+    const when = r.recurrence === 'monthly_day'
+      ? r.month_day === 31 ? 'no último dia do mês' : `no dia ${r.month_day}`
+      : nthWeekday(r.month_week ?? 1, r.days_of_week[0] ?? 5)
+    return `${often}, ${when}: cada vez é de uma pessoa diferente.`
+  }
+  if (r.every > 1) {
+    const turn = r.rotation_unit === 'week' ? 'uma pessoa por vez, revezando' : 'cada vez é de uma pessoa diferente'
+    return `A cada ${r.every} semanas, ${onWeekdays(r.days_of_week)}: ${turn}.`
+  }
   const isWeekend = (r.days_of_week.join() === '5' && r.duration_days === 2) || (r.days_of_week.join() === '5,6' && r.duration_days === 1)
   const every = everyWeekday(r.days_of_week)
   const single = r.days_of_week.length === 1 && r.duration_days > 1
@@ -323,6 +334,11 @@ function RuleCard({ apt, rule, upcoming, onEdit }: { apt: Apartment; rule: Rule;
       ) : (
         <p className="small">Ordem: {rule.slots.map((s) => s.name).join(' → ') || 'ninguém ainda'} → e volta ao começo</p>
       )}
+      {upcoming.length === 0 && rule.next_date && (
+        <p className="small">
+          Próxima vez: <strong>{shortDay(rule.next_date)}</strong>{rule.next_person ? ` · ${rule.next_person}` : ''}
+        </p>
+      )}
       {upcoming.length > 0 && (
         <div className="stack" style={{ gap: 4 }}>
           <span className="muted small">Próximas vezes</span>
@@ -346,6 +362,10 @@ type Draft = {
   mode: RuleMode
   days_of_week: number[]
   duration_days: number
+  recurrence: Recurrence
+  every: number
+  month_day: number | null
+  month_week: number | null
   rotation_unit: 'week' | 'occurrence'
   period: number
   self_pick: boolean
@@ -358,6 +378,7 @@ function draftFrom(r: Rule | null, templates: Template[], mode: RuleMode): Draft
     return {
       name: r.name, template_ids: r.template_ids, mode: r.mode, days_of_week: r.days_of_week,
       duration_days: r.duration_days, rotation_unit: r.rotation_unit, period: r.period,
+      recurrence: r.recurrence, every: r.every, month_day: r.month_day, month_week: r.month_week,
       self_pick: r.self_pick, auto_include_new: r.auto_include_new,
       slots: r.slots.map((s) => ({ membership_id: s.membership_id, weekday: s.weekday })),
     }
@@ -365,6 +386,7 @@ function draftFrom(r: Rule | null, templates: Template[], mode: RuleMode): Draft
   return {
     name: '', template_ids: templates[0] ? [templates[0].id] : [], mode, days_of_week: [], duration_days: 1,
     rotation_unit: 'week', period: 1, self_pick: true, auto_include_new: true, slots: [],
+    recurrence: 'weekly', every: 1, month_day: null, month_week: null,
   }
 }
 
@@ -439,6 +461,89 @@ function SortableRow({ id, name, onUp, onDown, onRemove }: { id: number; name: s
       <button type="button" className="icon-btn" aria-label={`Subir ${name}`} onClick={onUp}><ArrowUp size={16} /></button>
       <button type="button" className="icon-btn" aria-label={`Descer ${name}`} onClick={onDown}><ArrowDown size={16} /></button>
       <button type="button" className="icon-btn" aria-label={`Tirar ${name} do revezamento`} onClick={onRemove}><X size={16} /></button>
+    </div>
+  )
+}
+
+// ---------- Frequência (revezamento) ----------
+
+type Freq = 'semanal' | 'semanas' | 'mes-dia' | 'mes-semana'
+
+function Frequency({ d, setD }: { d: Draft; setD: (f: (prev: Draft) => Draft) => void }) {
+  const freq: Freq = d.recurrence === 'monthly_day' ? 'mes-dia' : d.recurrence === 'monthly_weekday' ? 'mes-semana' : d.every > 1 ? 'semanas' : 'semanal'
+  function choose(f: Freq) {
+    setD((p) => {
+      if (f === 'semanal') return { ...p, recurrence: 'weekly', every: 1 }
+      if (f === 'semanas') return { ...p, recurrence: 'weekly', every: Math.max(p.every, 2), rotation_unit: 'occurrence', period: 1 }
+      if (f === 'mes-dia') return { ...p, recurrence: 'monthly_day', month_day: p.month_day ?? 1, rotation_unit: 'occurrence', period: 1 }
+      // Mês, num dia da semana: um dia só (o primeiro marcado, ou sábado)
+      return { ...p, recurrence: 'monthly_weekday', month_week: p.month_week ?? 1, days_of_week: [p.days_of_week[0] ?? 5], rotation_unit: 'occurrence', period: 1 }
+    })
+  }
+  const monthly = d.recurrence !== 'weekly'
+  return (
+    <div className="stack" style={{ gap: 8 }}>
+      <label className="field">
+        Com que frequência
+        <select className="input" value={freq} onChange={(e) => choose(e.target.value as Freq)}>
+          <option value="semanal">Toda semana</option>
+          <option value="semanas">A cada algumas semanas (quinzenal…)</option>
+          <option value="mes-dia">Todo mês, num dia do mês</option>
+          <option value="mes-semana">Todo mês, num dia da semana (ex.: primeiro sábado)</option>
+        </select>
+      </label>
+      {freq === 'semanas' && (
+        <label className="field">
+          A cada quantas semanas
+          <select className="input" value={d.every} onChange={(e) => setD((p) => ({ ...p, every: Number(e.target.value) }))}>
+            {[2, 3, 4, 5, 6, 8, 12].map((n) => <option key={n} value={n}>{n === 2 ? 'a cada 2 semanas (quinzenal)' : `a cada ${n} semanas`}</option>)}
+          </select>
+        </label>
+      )}
+      {freq === 'mes-dia' && (
+        <label className="field">
+          Dia do mês
+          <select className="input" value={d.month_day ?? 1} onChange={(e) => setD((p) => ({ ...p, month_day: Number(e.target.value) }))}>
+            {Array.from({ length: 31 }, (_, i) => i + 1).map((n) => <option key={n} value={n}>{n === 31 ? 'último dia do mês' : `dia ${n}`}</option>)}
+          </select>
+          {(d.month_day ?? 1) > 28 && (d.month_day ?? 1) < 31 && <span className="hint">Nos meses mais curtos, cai no último dia.</span>}
+        </label>
+      )}
+      {freq === 'mes-semana' && (
+        <div className="row wrap" style={{ alignItems: 'flex-end' }}>
+          <label className="field grow">
+            Qual
+            <select className="input" value={d.month_week ?? 1} onChange={(e) => setD((p) => ({ ...p, month_week: Number(e.target.value) }))}>
+              <option value={1}>primeiro(a)</option>
+              <option value={2}>segundo(a)</option>
+              <option value={3}>terceiro(a)</option>
+              <option value={4}>quarto(a)</option>
+              <option value={-1}>último(a)</option>
+            </select>
+          </label>
+          <label className="field grow">
+            Dia da semana
+            <select className="input" value={d.days_of_week[0] ?? 5} onChange={(e) => setD((p) => ({ ...p, days_of_week: [Number(e.target.value)] }))}>
+              {WEEKDAYS.map((w, wd) => <option key={wd} value={wd}>{w}</option>)}
+            </select>
+          </label>
+        </div>
+      )}
+      {monthly && (
+        <label className="field">
+          Repete
+          <select className="input" value={d.every} onChange={(e) => setD((p) => ({ ...p, every: Number(e.target.value) }))}>
+            {[1, 2, 3, 4, 6, 12].map((n) => <option key={n} value={n}>{n === 1 ? 'todo mês' : n === 12 ? 'uma vez por ano' : `a cada ${n} meses`}</option>)}
+          </select>
+        </label>
+      )}
+      {monthly && (
+        <p className="hint">
+          {d.every === 1 ? 'Todo mês' : `A cada ${d.every} meses`}, {d.recurrence === 'monthly_day'
+            ? (d.month_day ?? 1) === 31 ? 'no último dia do mês' : `no dia ${d.month_day ?? 1}`
+            : nthWeekday(d.month_week ?? 1, d.days_of_week[0] ?? 5)}. A primeira vez é a próxima data possível a partir de hoje.
+        </p>
+      )}
     </div>
   )
 }
@@ -529,6 +634,8 @@ function RuleEditor({ apt, rule, templates, rules, onClose }: { apt: Apartment; 
 
       {mode === 'rotation' ? (
         <>
+          <Frequency d={d} setD={setD} />
+          {d.recurrence === 'weekly' && (
           <div className="stack" style={{ gap: 8 }}>
             <span style={{ fontWeight: 600, fontSize: '0.92rem' }}>Em quais dias</span>
             <div className="chips">
@@ -540,6 +647,7 @@ function RuleEditor({ apt, rule, templates, rules, onClose }: { apt: Apartment; 
               ))}
             </div>
           </div>
+          )}
           <div className="row wrap" style={{ alignItems: 'flex-end' }}>
             <label className="field grow">
               Cada vez dura
@@ -547,30 +655,43 @@ function RuleEditor({ apt, rule, templates, rules, onClose }: { apt: Apartment; 
                 {[1, 2, 3, 4, 5, 6, 7].map((n) => <option key={n} value={n}>{n === 1 ? '1 dia' : `${n} dias seguidos`}</option>)}
               </select>
             </label>
+            {d.recurrence === 'weekly' && (
             <label className="field grow">
               Passa para a próxima pessoa
               <select className="input" value={`${d.rotation_unit}:${d.period}`} onChange={(e) => {
                 const [u, p] = e.target.value.split(':')
                 setD((prev) => ({ ...prev, rotation_unit: u as Draft['rotation_unit'], period: Number(p) }))
               }}>
-                <option value="week:1">toda semana</option>
-                <option value="week:2">a cada 2 semanas</option>
-                <option value="occurrence:1">a cada vez</option>
+                {d.every === 1 ? (
+                  <>
+                    <option value="week:1">toda semana</option>
+                    <option value="week:2">a cada 2 semanas</option>
+                    <option value="occurrence:1">a cada vez</option>
+                  </>
+                ) : (
+                  <>
+                    <option value="occurrence:1">a cada vez</option>
+                    <option value="week:1">a cada semana em que acontece</option>
+                  </>
+                )}
               </select>
             </label>
+            )}
           </div>
           <p className="hint">
-            {d.rotation_unit === 'occurrence'
-              ? 'Cada dia marcado é de uma pessoa diferente (ex.: lixo seg, qua e sex: três pessoas na semana).'
-              : 'A mesma pessoa cuida de todos os dias marcados naquela semana; na semana seguinte, passa para a próxima.'}
+            {d.recurrence !== 'weekly'
+              ? 'Cada vez que acontece, passa para a próxima pessoa da ordem.'
+              : d.rotation_unit === 'occurrence'
+                ? 'Cada dia marcado é de uma pessoa diferente (ex.: lixo seg, qua e sex: três pessoas na semana).'
+                : 'A mesma pessoa cuida de todos os dias marcados naquela semana; na vez seguinte, passa para a próxima.'}
           </p>
-          {d.days_of_week.length > 0 && (
+          {d.recurrence === 'weekly' && d.days_of_week.length > 0 && (
             <p className="hint">
               Cada vez cobre: <strong>{[...d.days_of_week].sort((a, b) => a - b).map((wd) => spanLabel(wd, d.duration_days)).join('; ')}</strong>.
               {d.days_of_week.length === 1 && d.days_of_week[0] === 5 && d.duration_days === 1 && ' Para o fim de semana inteiro numa vez só, escolha 2 dias.'}
             </p>
           )}
-          {spansOverlap(d.days_of_week, d.duration_days) && (
+          {d.recurrence === 'weekly' && spansOverlap(d.days_of_week, d.duration_days) && (
             <p className="error-text">As vezes se sobrepõem: uma começa antes da anterior terminar. Diminua a duração ou os dias.</p>
           )}
           <div className="stack" style={{ gap: 8 }}>

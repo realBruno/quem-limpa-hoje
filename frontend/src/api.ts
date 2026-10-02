@@ -3,6 +3,7 @@
 export type Role = 'admin' | 'member'
 export type RuleMode = 'fixed' | 'rotation'
 export type RotationUnit = 'week' | 'occurrence'
+export type Recurrence = 'weekly' | 'monthly_day' | 'monthly_weekday'
 export type SwapKind = 'swap' | 'cover'
 export type SwapStatus = 'pending' | 'accepted' | 'declined' | 'cancelled'
 
@@ -92,6 +93,10 @@ export interface Rule {
   mode: RuleMode
   days_of_week: number[]
   duration_days: number
+  recurrence: Recurrence
+  every: number
+  month_day: number | null
+  month_week: number | null
   rotation_unit: RotationUnit
   period: number
   offset: number

@@ -4,7 +4,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, StringConstraints, field_validator
 
-from .models import Role, RotationUnit, RuleMode, SwapKind, SwapStatus
+from .models import Recurrence, Role, RotationUnit, RuleMode, SwapKind, SwapStatus
 
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
 ShortText = Annotated[str, StringConstraints(strip_whitespace=True, max_length=280)]
@@ -219,6 +219,10 @@ class RuleIn(BaseModel):
     mode: RuleMode
     days_of_week: list[Weekday] = []
     duration_days: Annotated[int, Field(ge=1, le=7)] = 1
+    recurrence: Recurrence = Recurrence.weekly
+    every: Annotated[int, Field(ge=1, le=12)] = 1
+    month_day: Annotated[int, Field(ge=1, le=31)] | None = None
+    month_week: Literal[1, 2, 3, 4, -1] | None = None
     rotation_unit: RotationUnit = RotationUnit.week
     period: Annotated[int, Field(ge=1, le=12)] = 1
     offset: Annotated[int, Field(ge=0, le=50)] = 0
@@ -235,6 +239,10 @@ class RuleUpdate(BaseModel):
     template_ids: Annotated[list[int], Field(min_length=1, max_length=10)] | None = None
     days_of_week: list[Weekday] | None = None
     duration_days: Annotated[int, Field(ge=1, le=7)] | None = None
+    recurrence: Recurrence | None = None
+    every: Annotated[int, Field(ge=1, le=12)] | None = None
+    month_day: Annotated[int, Field(ge=1, le=31)] | None = None
+    month_week: Literal[1, 2, 3, 4, -1] | None = None
     rotation_unit: RotationUnit | None = None
     period: Annotated[int, Field(ge=1, le=12)] | None = None
     offset: Annotated[int, Field(ge=0, le=50)] | None = None
@@ -262,6 +270,10 @@ class RuleOut(BaseModel):
     mode: RuleMode
     days_of_week: list[int]
     duration_days: int
+    recurrence: Recurrence
+    every: int
+    month_day: int | None
+    month_week: int | None
     rotation_unit: RotationUnit
     period: int
     offset: int
