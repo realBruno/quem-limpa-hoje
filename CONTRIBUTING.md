@@ -82,6 +82,9 @@ chore: CI com pytest e build do front
 
 ## Antes de abrir o pull request
 
+Se o PR mexe no modelo (`models.py`), crie a migração (`alembic revision --autogenerate -m "..."`) e revise o arquivo gerado. O CI confere num Postgres que as migrações sobem do zero, que **nenhuma está faltando** (`alembic check`), que todas descem e sobem de novo, e roda a suíte inteira também no Postgres.
+
+
 ```bash
 cd backend && pytest
 cd frontend && npm run lint && npm run build
