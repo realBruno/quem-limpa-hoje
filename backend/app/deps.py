@@ -11,17 +11,24 @@ from .models import Apartment, Membership, Role, User
 from .security import decode_token
 
 
-def current_user(request: Request, db: Session = Depends(get_db)) -> User:
+def optional_user(request: Request, db: Session = Depends(get_db)) -> User | None:
+    """Quem está logado, ou None (para rotas que funcionam com e sem login)."""
     token = request.cookies.get(get_settings().cookie_name)
-    user_id = decode_token(token) if token else None
-    user = db.get(User, user_id) if user_id else None
+    claims = decode_token(token) if token else None
+    user = db.get(User, claims[0]) if claims else None
+    if user is None or user.session_version != claims[1]:
+        return None
+    return user
+
+
+def current_user(user: User | None = Depends(optional_user)) -> User:
     if user is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Faça login para continuar.")
     return user
 
 
 def current_membership(
-    apartment_id: int = Path(...),
+    apartment_id: str = Path(..., max_length=32),
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
 ) -> Membership:
@@ -30,8 +37,10 @@ def current_membership(
     Responde 404 (e não 403) para não revelar se um apartamento existe.
     """
     m = db.scalar(
-        select(Membership).where(
-            Membership.apartment_id == apartment_id,
+        select(Membership)
+        .join(Apartment, Apartment.id == Membership.apartment_id)
+        .where(
+            Apartment.public_id == apartment_id,
             Membership.user_id == user.id,
             Membership.active.is_(True),
         )

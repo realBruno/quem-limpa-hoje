@@ -44,7 +44,7 @@ export default function NewSwap() {
   if (!apt.data || schedule.isPending) return <Loading />
   if (schedule.error) return <ErrorBox error={schedule.error} />
 
-  const myDuties = schedule.data.filter((d) => d.is_mine)
+  const myDuties = schedule.data.filter((d) => d.is_mine && !d.is_partner) // em dupla, a troca é da primeira pessoa
   const theirDuties = schedule.data.filter(
     (d) => target && d.assignee?.membership_id === Number(target) && !d.cancelled && key(d) !== mine,
   )

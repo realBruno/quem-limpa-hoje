@@ -1,11 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeftRight, Check, EyeOff } from 'lucide-react'
-import { useState, type FormEvent } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { ArrowLeftRight, CalendarClock, Check, EyeOff } from 'lucide-react'
+import { Fragment, useState, type FormEvent } from 'react'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api, type DutyDetail, type Feedback } from '../api'
-import { dutyWhen } from '../dates'
+import { dutyWhen, shortDay } from '../dates'
 import { useApartment, useAptId, useBase } from '../hooks'
-import { Avatar, DutyStatus, ErrorBox, Loading, ProgressBar, useToast } from '../ui'
+import { DutyStatus, ErrorBox, Loading, ProgressBar, TeamAvatars, useToast, useWho } from '../ui'
 
 export function FeedbackNote({ f, canReply, onChange }: { f: Feedback; canReply: boolean; onChange: () => void }) {
   const id = useAptId()
@@ -26,7 +26,7 @@ export function FeedbackNote({ f, canReply, onChange }: { f: Feedback; canReply:
   return (
     <article className="note" style={f.hidden ? { opacity: 0.6 } : undefined}>
       <div className="row wrap" style={{ gap: 6 }}>
-        <span className="badge anon">Anônimo</span>
+        {f.author ? <span className="badge soft">Por {f.author.name}</span> : <span className="badge anon">Anônimo</span>}
         {f.item_text && <span className="badge soft">{f.item_text}</span>}
         {f.hidden && <span className="badge late">Escondido</span>}
       </div>
@@ -66,6 +66,7 @@ export function FeedbackNote({ f, canReply, onChange }: { f: Feedback; canReply:
 
 function FeedbackForm({ detail, onDone }: { detail: DutyDetail; onDone: () => void }) {
   const id = useAptId()
+  const anonymous = useApartment().data?.feedback_anonymous ?? true
   const toast = useToast()
   const [error, setError] = useState('')
   const send = useMutation({
@@ -91,8 +92,10 @@ function FeedbackForm({ detail, onDone }: { detail: DutyDetail; onDone: () => vo
     <form id="apontar" className="panel stack" onSubmit={submit}>
       <h2>Apontar algo</h2>
       <p className="muted small">
-        Ninguém fica sabendo quem escreveu, nem o admin. O apontamento aparece junto com os outros do dia, no horário
-        combinado do apartamento. Fale da tarefa, não da pessoa.
+        {anonymous
+          ? 'Anônimo: ninguém fica sabendo quem escreveu, nem o admin. O apontamento aparece junto com os outros do dia, no horário combinado do apartamento.'
+          : 'Com o seu nome: neste apartamento, os apontamentos mostram quem escreveu e aparecem na hora.'}{' '}
+        Fale da tarefa, não da pessoa.
       </p>
       <label className="field">
         Sobre qual item?
@@ -106,12 +109,13 @@ function FeedbackForm({ detail, onDone }: { detail: DutyDetail; onDone: () => vo
         <textarea className="input" name="text" required minLength={3} maxLength={500} placeholder="O box ficou com sabão nas paredes" />
       </label>
       {error && <p className="error-text">{error}</p>}
-      <button className="btn primary" disabled={send.isPending}>Enviar anonimamente</button>
+      <button className="btn primary" disabled={send.isPending}>{anonymous ? 'Enviar anonimamente' : 'Enviar com meu nome'}</button>
     </form>
   )
 }
 
 export default function DutyPage() {
+  const who = useWho()
   const { ruleId, date } = useParams()
   const id = useAptId()
   const base = useBase()
@@ -157,15 +161,21 @@ export default function DutyPage() {
         </div>
         <p className="muted">{dutyWhen(duty.date, duty.end_date)}</p>
         <div className="row">
-          <Avatar name={duty.assignee?.name} id={duty.assignee?.membership_id} />
+          <TeamAvatars duty={duty} />
           <div className="grow">
-            <p style={{ fontWeight: 650 }}>{duty.is_mine ? 'Você' : duty.assignee?.name ?? 'Ninguém escalado'}</p>
+            <p style={{ fontWeight: 650 }}>{duty.assignee ? who(duty) : 'Ninguém escalado'}</p>
             {duty.reassigned && duty.original_assignee && (
               <p className="muted small">no lugar de {duty.original_assignee.name}</p>
             )}
             {duty.note && <p className="muted small">{duty.note}</p>}
+            {duty.moved_from && <p className="muted small">Mudado de {shortDay(duty.moved_from)}, só nesta semana</p>}
+            {duty.moved_to && (
+              <p className="small">
+                Nesta semana a limpeza é <Link to={`${base}/dia/${duty.rule_id}/${duty.moved_to}`}>{shortDay(duty.moved_to)}</Link>
+              </p>
+            )}
           </div>
-          {duty.is_mine && duty.date >= today && !duty.cancelled && (
+          {duty.is_mine && !duty.is_partner && duty.date >= today && !duty.cancelled && (
             <Link to={`${base}/trocas/nova?rule=${duty.rule_id}&date=${duty.date}`} className="btn sm">
               <ArrowLeftRight size={16} aria-hidden /> Pedir troca
             </Link>
@@ -173,9 +183,13 @@ export default function DutyPage() {
         </div>
       </header>
 
+      {q.data.move_options.length > 0 && (
+        <MoveDay ruleId={duty.rule_id} date={duty.date} options={q.data.move_options} movedFrom={duty.moved_from} />
+      )}
+
       <section className="stack">
         <div className="section-title">
-          <h2>{duty.template_name}</h2>
+          <h2>{duty.template_names.length === 1 ? duty.template_names[0] : 'Checklist'}</h2>
           <span className="muted small">{duty.checked} de {duty.total}</span>
         </div>
         <ProgressBar done={duty.checked} total={duty.total} />
@@ -183,8 +197,13 @@ export default function DutyPage() {
           <p className="muted small">Dá para marcar os itens a partir do dia da limpeza.</p>
         )}
         <div className="list">
-          {items.map((i) => (
-            <label key={i.id} className={`check ${can_check ? '' : 'readonly'}`}>
+          {items.map((i, idx) => (
+            <Fragment key={i.id}>
+            {/* Várias checklists: um título antes dos itens de cada uma */}
+            {duty.template_names.length > 1 && (idx === 0 || items[idx - 1].template_id !== i.template_id) && (
+              <p className="list-heading">{i.template_name}</p>
+            )}
+            <label className={`check ${can_check ? '' : 'readonly'}`}>
               <input
                 type="checkbox"
                 checked={i.checked}
@@ -194,8 +213,9 @@ export default function DutyPage() {
               <span className="box"><Check size={16} strokeWidth={3} aria-hidden /></span>
               <span className="check-text grow">{i.text}</span>
             </label>
+            </Fragment>
           ))}
-          {items.length === 0 && <p className="empty">Esse checklist ainda não tem itens.</p>}
+          {items.length === 0 && <p className="empty">Essa tarefa ainda não tem itens de checklist.</p>}
         </div>
       </section>
 
@@ -207,9 +227,44 @@ export default function DutyPage() {
       )}
 
       {can_give_feedback && <FeedbackForm detail={q.data} onDone={refresh} />}
+      {!duty.is_mine && duty.date <= today && apt.data.feedback_anonymous && apt.data.members.length < 3 && (
+        <p className="hint">Apontamentos anônimos só existem com 3 moradores ou mais: com menos, daria para saber quem escreveu.</p>
+      )}
 
-      {isAdmin && <AdminOverride ruleId={duty.rule_id} date={duty.date} reassigned={duty.reassigned || duty.cancelled} onDone={refresh} />}
+      {isAdmin && duty.end_date >= today && <AdminOverride ruleId={duty.rule_id} date={duty.date} reassigned={duty.reassigned || duty.cancelled} onDone={refresh} />}
     </div>
+  )
+}
+
+function MoveDay({ ruleId, date, options, movedFrom }: { ruleId: number; date: string; options: string[]; movedFrom: string | null }) {
+  const id = useAptId()
+  const base = useBase()
+  const toast = useToast()
+  const qc = useQueryClient()
+  const navigate = useNavigate()
+  const move = useMutation({
+    mutationFn: (to: string) => api.put(`/apartments/${id}/duties/${ruleId}/${date}/move`, { to }),
+    onSuccess: (_, to) => {
+      toast(to === movedFrom ? 'Voltou para o dia de sempre' : `Limpeza mudada para ${shortDay(to)}`)
+      qc.invalidateQueries({ queryKey: ['apt', id] })
+      navigate(`${base}/dia/${ruleId}/${to}`, { replace: true })
+    },
+    onError: (e) => toast(e.message, 'error'),
+  })
+  return (
+    <details className="panel">
+      <summary><CalendarClock size={16} aria-hidden style={{ verticalAlign: -3 }} /> {movedFrom ? 'Mudar de novo' : 'Não vai dar neste dia?'}</summary>
+      <div className="stack" style={{ marginTop: 12, gap: 8 }}>
+        <p className="hint">Muda só nesta semana, para um dia em que ninguém tem essa limpeza. Na semana que vem, volta ao normal.</p>
+        <div className="chips">
+          {options.map((o) => (
+            <button key={o} type="button" className="chip" disabled={move.isPending} onClick={() => move.mutate(o)}>
+              {o === movedFrom ? `Voltar para ${shortDay(o)}` : shortDay(o)}
+            </button>
+          ))}
+        </div>
+      </div>
+    </details>
   )
 }
 
@@ -225,6 +280,7 @@ function AdminOverride({ ruleId, date, reassigned, onDone }: { ruleId: number; d
   const clear = useMutation({
     mutationFn: () => api.del(`/apartments/${id}/duties/${ruleId}/${date}/override`),
     onSuccess: () => { toast('Dia voltou para a escala normal'); onDone() },
+    onError: (e) => toast(e.message, 'error'),
   })
 
   function submit(e: FormEvent<HTMLFormElement>) {

@@ -88,6 +88,7 @@ p { margin: 0; }
 .topbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 0 20px; }
 .topbar-apt { display: flex; align-items: center; gap: 8px; text-decoration: none; color: var(--texto); font-weight: 600; min-width: 0; }
 .topbar-apt span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+button.topbar-apt { background: none; border: 0; padding: 0; font: inherit; font-weight: 600; color: var(--texto); cursor: pointer; }
 .brand { font-family: var(--display); font-weight: 800; font-size: 1.1rem; color: var(--roxo-escuro); text-decoration: none; }
 
 .tabbar {
@@ -173,6 +174,9 @@ a.list-row:hover { background: var(--lilas-claro); }
   color: #fff;
 }
 .avatar.sm { width: 26px; height: 26px; font-size: 0.72rem; }
+/* Dupla: avatares sobrepostos */
+.avatar-stack { flex: none; display: inline-flex; }
+.avatar-stack .avatar + .avatar { margin-left: -9px; box-shadow: 0 0 0 2px var(--superficie); }
 .avatar.empty { background: var(--linha); color: var(--texto-2); }
 
 /* ---------- Controles ---------- */
@@ -189,6 +193,25 @@ a.list-row:hover { background: var(--lilas-claro); }
 @media (prefers-color-scheme: dark) { .btn.primary { color: #16121f; } }
 .btn.ghost { background: transparent; border-color: transparent; color: var(--roxo-escuro); padding: 0 10px; }
 .btn.danger { color: var(--atrasado-texto); }
+.captcha { min-height: 65px; }
+.btn.google { display: flex; justify-content: center; gap: 10px; background: var(--superficie); border-color: var(--linha); color: var(--texto); text-decoration: none; }
+.divider { display: flex; align-items: center; gap: 12px; margin: 0; color: var(--texto-2); font-size: 0.85rem; }
+.divider::before, .divider::after { content: ''; flex: 1; border-top: 1px solid var(--linha); }
+.faq summary { font-weight: 600; cursor: pointer; }
+.faq ul { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
+.faq p { margin: 0; }
+.list-heading { margin: 0; padding: 10px 14px 4px; font-size: 0.8rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--texto-2); }
+.drag-handle { cursor: grab; touch-action: none; }
+.drag-handle:active { cursor: grabbing; }
+.list-row.dragging { position: relative; z-index: 2; background: var(--superficie); box-shadow: 0 8px 24px rgb(0 0 0 / 0.25); }
+.btn.danger-solid { background: var(--atrasado); border-color: var(--atrasado); color: #fff; }
+
+.dialog {
+  border: 1px solid var(--linha); border-radius: var(--r-medio); padding: 22px;
+  width: min(420px, calc(100vw - 32px)); background: var(--superficie); color: var(--texto);
+}
+.dialog::backdrop { background: rgb(15 10 30 / 0.55); }
+.dialog h2 { font-size: 1.15rem; }
 .btn.sm { min-height: 36px; padding: 0 12px; font-size: 0.9rem; }
 .btn.block { width: 100%; }
 .btn[disabled] { opacity: 0.55; cursor: default; }
@@ -215,7 +238,7 @@ textarea.input { min-height: 88px; resize: vertical; }
 .chip:disabled { opacity: 0.4; cursor: default; text-decoration: line-through; }
 
 .segmented { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4px; padding: 4px; background: var(--lilas-claro); border-radius: 14px; }
-.segmented button { min-height: 38px; border: 0; border-radius: 10px; background: transparent; font-weight: 600; cursor: pointer; color: var(--roxo-tinta); }
+.segmented button { min-height: 38px; padding: 6px 8px; line-height: 1.2; border: 0; border-radius: 10px; background: transparent; font-weight: 600; cursor: pointer; color: var(--roxo-tinta); }
 .segmented button[aria-pressed='true'] { background: var(--superficie); box-shadow: 0 1px 2px rgb(58 40 135 / 0.12); }
 
 .badge { display: inline-flex; align-items: center; gap: 4px; padding: 2px 9px; border-radius: 999px; font-size: 0.78rem; font-weight: 700; white-space: nowrap; }
@@ -226,6 +249,27 @@ textarea.input { min-height: 88px; resize: vertical; }
 .badge.anon { background: var(--anonimo-fundo); color: var(--texto-2); }
 
 /* ---------- Checklist ---------- */
+
+/* Checkbox dos formulários, no estilo do app (o checklist do dia tem a sua, em .check).
+   Continua sendo um <input type="checkbox"> de verdade: teclado e leitor de tela funcionam igual. */
+input[type='checkbox'] {
+  appearance: none; -webkit-appearance: none;
+  flex: none; display: inline-grid; place-content: center;
+  width: 20px; height: 20px; margin: 0;
+  border: 2px solid var(--lilas); border-radius: 6px; background: var(--superficie);
+  cursor: pointer; transition: background-color 0.15s, border-color 0.15s;
+}
+input[type='checkbox']::before {
+  content: ''; width: 11px; height: 11px; background: #fff;
+  clip-path: polygon(14% 44%, 0 65%, 50% 100%, 100% 16%, 80% 0%, 43% 62%);
+  transform: scale(0); transition: transform 0.12s ease-out;
+}
+input[type='checkbox']:checked { background: var(--roxo); border-color: var(--roxo); }
+input[type='checkbox']:checked::before { transform: scale(1); }
+input[type='checkbox']:hover:not(:disabled) { border-color: var(--roxo); }
+input[type='checkbox']:focus-visible { outline: none; box-shadow: var(--foco); }
+input[type='checkbox']:disabled { opacity: 0.5; cursor: default; }
+label:has(> input[type='checkbox']) { cursor: pointer; }
 
 .check { display: flex; align-items: flex-start; gap: 14px; padding: 14px 16px; cursor: pointer; }
 .check input { position: absolute; opacity: 0; pointer-events: none; }
@@ -264,3 +308,24 @@ textarea.input { min-height: 88px; resize: vertical; }
 .skeleton { height: 120px; border-radius: var(--r-grande); background: var(--lilas-claro); }
 details > summary { cursor: pointer; font-weight: 600; list-style: none; }
 details > summary::-webkit-details-marker { display: none; }
+
+/* ---------- Calendário (escala) ---------- */
+.week-day { align-items: flex-start; }
+.cal-duty { gap: 8px; text-decoration: none; color: var(--texto); }
+.month { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+.month-head { text-align: center; font-size: 0.75rem; font-weight: 700; color: var(--texto-2); padding-bottom: 2px; }
+.month-cell {
+  min-height: 64px; padding: 4px; border-radius: var(--r-pequeno);
+  background: var(--superficie); border: 1px solid var(--linha);
+  display: flex; flex-direction: column; gap: 4px; min-width: 0;
+}
+.month-cell.out { opacity: 0.45; }
+.month-cell.today { border-color: var(--roxo); box-shadow: inset 0 0 0 1px var(--roxo); }
+.month-num { font-size: 0.75rem; font-weight: 700; color: var(--texto-2); }
+.month-avatars { display: flex; flex-wrap: wrap; gap: 2px; }
+.month-avatars a { line-height: 0; border-radius: 50%; }
+@media (max-width: 420px) {
+  .month { gap: 2px; }
+  .month-cell { min-height: 56px; padding: 3px 2px; }
+  .month-avatars .avatar.sm { width: 20px; height: 20px; font-size: 0.6rem; }
+}

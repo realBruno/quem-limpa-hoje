@@ -37,7 +37,7 @@ def make_user():
         c = TestClient(app)
         r = c.post(
             "/api/auth/register",
-            json={"name": name, "email": f"{name.lower()}{counter['n']}@ufba.br", "password": "senha-forte-123"},
+            json={"name": name, "email": f"{name.lower()}{counter['n']}@ufba.br", "password": "senha-forte-123", "captcha": "ok"},
         )
         assert r.status_code == 201, r.text
         c.me = r.json()
@@ -50,7 +50,7 @@ def make_user():
 def republica(make_user):
     """Apartamento com o modelo "república" e quatro moradores, cada um no seu dia."""
     aline = make_user("Aline")
-    r = aline.post("/api/apartments", json={"name": "Apto 302", "preset": "republica"})
+    r = aline.post("/api/apartments", json={"name": "Apto 302", "preset": "pronto", "timezone": "America/Bahia"})
     assert r.status_code == 201, r.text
     apt = r.json()
     code = apt["invite_code"]
@@ -71,3 +71,13 @@ def republica(make_user):
         weekly = r.json()["id"]
 
     return {"apt": apt, "base": base, "people": people}
+
+
+@pytest.fixture
+def outbox(monkeypatch):
+    """Captura os e-mails em vez de enviar: lista de (para, assunto, corpo)."""
+    from app import mailer
+
+    sent = []
+    monkeypatch.setattr(mailer, "send", lambda to, subject, body, reply_to=None: sent.append((to, subject, body)))
+    return sent

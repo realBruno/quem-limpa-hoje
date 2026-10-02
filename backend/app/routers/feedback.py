@@ -15,12 +15,14 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .. import clock
+from ..config import get_settings
 from ..db import get_db
 from ..deps import admin_membership, apartment_today, current_membership
 from ..models import Apartment, ChecklistItem, Feedback, Membership, Role, ScheduleRule
 from ..scheduling import get_duty
 from ..schemas import FeedbackCreated, FeedbackIn, FeedbackOut, HideIn, ReplyIn
-from ..views import bad_request, get_rule, member_names, person
+from ..ratelimit import limiter
+from ..views import active_count, bad_request, get_rule, member_names, person
 
 router = APIRouter(prefix="/api/apartments/{apartment_id}/feedback", tags=["apontamentos"])
 
@@ -35,10 +37,28 @@ def next_publish_time(apt: Apartment) -> datetime:
     return candidate.astimezone(timezone.utc).replace(tzinfo=None)
 
 
+def about_id(db: Session, f: Feedback) -> int | None:
+    """De quem era a vez. Apontamentos antigos, sem about_id, caem no cálculo pela escala."""
+    if f.about_id is not None:
+        return f.about_id
+    duty = get_duty(db, db.get(ScheduleRule, f.rule_id), f.date)
+    return duty.membership_id if duty else None
+
+
+def is_about(db: Session, f: Feedback, membership_id: int) -> bool:
+    """O apontamento é sobre uma vez desta pessoa (sozinha ou junto, em dupla)?"""
+    if about_id(db, f) == membership_id:
+        return True
+    rule = db.get(ScheduleRule, f.rule_id)
+    if (rule.team_size or 1) == 1:
+        return False
+    duty = get_duty(db, rule, f.date)
+    return duty is not None and membership_id in duty.partners
+
+
 def feedback_out(db: Session, f: Feedback, names: dict[int, str]) -> FeedbackOut:
     rule = db.get(ScheduleRule, f.rule_id)
     item = db.get(ChecklistItem, f.item_id) if f.item_id else None
-    duty = get_duty(db, rule, f.date)
     apt = db.get(Apartment, f.apartment_id)
     published = f.publish_at.replace(tzinfo=timezone.utc).astimezone(ZoneInfo(apt.timezone)).date()
     return FeedbackOut(
@@ -51,7 +71,8 @@ def feedback_out(db: Session, f: Feedback, names: dict[int, str]) -> FeedbackOut
         published_on=published,
         reply=f.reply,
         hidden=f.hidden,
-        about=person(names, duty.membership_id) if duty else None,
+        about=person(names, about_id(db, f)),
+        author=person(names, f.author_id),
     )
 
 
@@ -60,26 +81,41 @@ def create_feedback(
     data: FeedbackIn, me: Membership = Depends(current_membership), db: Session = Depends(get_db)
 ):
     # Import local para evitar import circular com duties
-    from .duties import can_give_feedback
+    from .duties import MIN_MEMBERS_FOR_FEEDBACK, can_give_feedback
 
     apt = me.apartment
+    anonymous = apt.feedback_anonymous
+    members = active_count(db, apt.id)
+    if anonymous and members < MIN_MEMBERS_FOR_FEEDBACK:
+        raise bad_request(
+            f"Apontamentos anônimos só existem com {MIN_MEMBERS_FOR_FEEDBACK} moradores ou mais: "
+            "com menos, daria para saber quem escreveu."
+        )
     rule = get_rule(db, apt.id, data.rule_id)
     duty = get_duty(db, rule, data.date)
     if duty is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Não há limpeza dessa regra nessa data.")
-    if not can_give_feedback(duty, me, apartment_today(apt)):
+    if not can_give_feedback(duty, me, apartment_today(apt), members, anonymous):
         raise bad_request("Dá para apontar algo só sobre limpezas de outras pessoas, da última semana.")
     if data.item_id is not None:
         item = db.get(ChecklistItem, data.item_id)
-        if item is None or item.template_id != rule.template_id:
+        if item is None or item.template_id not in rule.template_ids:
             raise bad_request("Item inválido.")
-    publish_at = next_publish_time(apt)
+    # Limite contra enxurrada de apontamentos. Fica só em memória (nunca no banco
+    # nem em log) e some sozinho: não serve para descobrir quem escreveu depois.
+    s = get_settings()
+    if not limiter.hit(f"feedback:{me.id}", s.feedback_per_day, 24 * 3600):
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Você já fez muitos apontamentos hoje.")
+    # Anônimo: em lote, no horário do apartamento. Com nome: na hora.
+    publish_at = next_publish_time(apt) if anonymous else clock.utcnow_naive()
     db.add(
         Feedback(
             apartment_id=apt.id,
             rule_id=rule.id,
             date=data.date,
             item_id=data.item_id,
+            about_id=duty.membership_id,
+            author_id=None if anonymous else me.id,
             text=data.text,
             publish_at=publish_at,
         )
@@ -87,7 +123,11 @@ def create_feedback(
     db.commit()
     return FeedbackCreated(
         publish_at=publish_at,
-        message=f"Recebido. Ele aparece para todos junto com os outros apontamentos, às {apt.feedback_publish_hour}h.",
+        message=(
+            f"Recebido. Ele aparece para todos junto com os outros apontamentos, às {apt.feedback_publish_hour}h."
+            if anonymous
+            else "Publicado, com o seu nome."
+        ),
     )
 
 
@@ -129,8 +169,7 @@ def reply(
     except ValueError as e:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Apontamento não encontrado.") from e
     f = _get_published(db, me, fid)
-    duty = get_duty(db, db.get(ScheduleRule, f.rule_id), f.date)
-    if duty is None or duty.membership_id != me.id:
+    if not is_about(db, f, me.id):
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Só quem estava na vez pode responder.")
     f.reply = data.text
     f.replied_at = clock.utcnow_naive()
