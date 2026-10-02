@@ -61,3 +61,21 @@ export function awayLabel(a: { start: string; end: string | null }, today: strin
   if (a.start > today) return a.end ? `Fora de ${ddmm(a.start)} a ${ddmm(a.end)}` : `Fora a partir de ${ddmm(a.start)}`
   return a.end ? `Fora até ${ddmm(a.end)}` : 'Fora até voltar'
 }
+
+/** "a, b e c" */
+export function joinPt(items: string[]): string {
+  return items.length <= 1 ? items.join('') : `${items.slice(0, -1).join(', ')} e ${items.at(-1)}`
+}
+
+/** "toda segunda", "todo sábado", "toda segunda e quinta", "toda segunda, quarta e todo sábado".
+ *  Sábado e domingo são masculinos; os outros dias, femininos. */
+export function everyWeekday(days: number[]): string {
+  const sorted = [...new Set(days)].sort((a, b) => a - b)
+  const fem = sorted.filter((d) => d < 5).map((d) => WEEKDAYS[d])
+  const masc = sorted.filter((d) => d >= 5).map((d) => WEEKDAYS[d])
+  const items = [
+    ...fem.map((w, i) => (i === 0 ? `toda ${w}` : w)),
+    ...masc.map((w, i) => (i === 0 ? `todo ${w}` : w)),
+  ]
+  return joinPt(items)
+}
