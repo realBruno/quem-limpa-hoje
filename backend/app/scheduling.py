@@ -3,6 +3,7 @@
 Funções puras (sem banco) na primeira parte, para serem fáceis de testar.
 """
 
+import calendar
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
@@ -18,6 +19,7 @@ from .models import (
     DutyCheck,
     DutyOverride,
     Membership,
+    Recurrence,
     RotationUnit,
     RuleMode,
     ScheduleRule,
@@ -52,15 +54,40 @@ def rule_active_on(rule: ScheduleRule, d: date) -> bool:
     return rule.valid_from <= d and (rule.valid_until is None or d <= rule.valid_until)
 
 
+def months_between(a: date, b: date) -> int:
+    return (b.year - a.year) * 12 + (b.month - a.month)
+
+
+def occurs_on(rule: ScheduleRule, d: date) -> bool:
+    """A regra tem uma ocorrência começando em d? (sem olhar validade nem ajustes)"""
+    recurrence = rule.recurrence or Recurrence.weekly
+    every = max(rule.every or 1, 1)
+    if recurrence == Recurrence.weekly:
+        if d.weekday() not in rule_weekdays(rule):
+            return False
+        weeks = (monday_of(d) - monday_of(rule.anchor_date)).days // 7
+        return weeks % every == 0
+    if months_between(rule.anchor_date, d) % every != 0:
+        return False
+    if recurrence == Recurrence.monthly_day:
+        last = calendar.monthrange(d.year, d.month)[1]
+        return d.day == min(rule.month_day or 1, last)
+    # Recurrence.monthly_weekday: ex.: primeiro sábado (1), última sexta (-1)
+    if d.weekday() not in set(rule.days_of_week or []):
+        return False
+    if rule.month_week == -1:
+        return (d + timedelta(days=7)).month != d.month
+    return (d.day - 1) // 7 + 1 == rule.month_week
+
+
 def occurrence_dates(rule: ScheduleRule, start: date, end: date) -> list[date]:
     """Datas (de início) das ocorrências da regra entre start e end, inclusive."""
     lo = max(start, rule.valid_from)
     hi = end if rule.valid_until is None else min(end, rule.valid_until)
-    days = rule_weekdays(rule)
     out: list[date] = []
     d = lo
     while d <= hi:
-        if d.weekday() in days:
+        if occurs_on(rule, d):
             out.append(d)
         d += timedelta(days=1)
     return out
@@ -69,11 +96,23 @@ def occurrence_dates(rule: ScheduleRule, start: date, end: date) -> list[date]:
 def rotation_step(rule: ScheduleRule, d: date) -> int:
     """Quantos passos o rodízio andou desde a data-âncora até d."""
     period = max(rule.period or 1, 1)
+    every = max(rule.every or 1, 1)
+    if (rule.recurrence or Recurrence.weekly) != Recurrence.weekly:
+        # Mensal: cada vez que acontece, passa para a próxima pessoa
+        return (months_between(rule.anchor_date, d) // every) // period
+    weeks = (monday_of(d) - monday_of(rule.anchor_date)).days // 7
+    if every == 1:
+        if rule.rotation_unit == RotationUnit.week:
+            return weeks // period
+        occurrences = count_weekdays_between(rule.anchor_date, d, rule_weekdays(rule))
+        return occurrences // period
+    # A cada N semanas: só as semanas em que acontece contam
+    active_weeks_before = (weeks + every - 1) // every
     if rule.rotation_unit == RotationUnit.week:
-        weeks = (monday_of(d) - monday_of(rule.anchor_date)).days // 7
-        return weeks // period
-    occurrences = count_weekdays_between(rule.anchor_date, d, rule_weekdays(rule))
-    return occurrences // period
+        return active_weeks_before // period
+    days = rule_weekdays(rule)
+    in_this_week = sum(1 for wd in days if wd < d.weekday()) if weeks % every == 0 else 0
+    return (active_weeks_before * len(days) + in_this_week) // period
 
 
 # away(membership_id, data) -> a pessoa está fora (ausência) nessa data?
@@ -284,7 +323,7 @@ def rule_items(db: Session, rule: ScheduleRule) -> list[tuple[ChecklistTemplate,
 
 def get_duty(db: Session, rule: ScheduleRule, d: date) -> Duty | None:
     """Uma ocorrência específica, ou None se a regra não gera nada nessa data."""
-    regular = rule_active_on(rule, d) and d.weekday() in rule_weekdays(rule)
+    regular = rule_active_on(rule, d) and occurs_on(rule, d)
     if not regular and not db.scalar(
         select(DutyOverride.id).where(DutyOverride.rule_id == rule.id, DutyOverride.moved_to == d)
     ):

@@ -31,6 +31,10 @@ RULE_FIELDS = (
     "mode",
     "days_of_week",
     "duration_days",
+    "recurrence",
+    "every",
+    "month_day",
+    "month_week",
     "rotation_unit",
     "period",
     "offset",
@@ -65,7 +69,7 @@ def fixed_slots(slots: list[SlotSpec]) -> list[SlotSpec]:
 
 def _next_turn(rule: ScheduleRule, today: date, away: Away = never_away) -> tuple[date, int] | None:
     """Data e pessoa da próxima vez a partir de hoje (pula dias de quem está fora)."""
-    for d in occurrence_dates(rule, today, today + timedelta(days=120)):
+    for d in occurrence_dates(rule, today, today + timedelta(days=400)):
         who = base_assignee(rule, d, away)
         if who is not None:
             return d, who

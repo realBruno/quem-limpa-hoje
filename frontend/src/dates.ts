@@ -99,3 +99,19 @@ export function spansOverlap(startWeekdays: number[], days: number): boolean {
     return next - wd < days
   })
 }
+
+/** "na segunda", "no sábado", "na segunda e no sábado" */
+export function onWeekdays(days: number[]): string {
+  return joinPt([...new Set(days)].sort((a, b) => a - b).map((wd) => `${wd >= 5 ? 'no' : 'na'} ${WEEKDAYS[wd]}`))
+}
+
+/** "no primeiro sábado", "na última sexta" (semana do mês: 1 a 4, ou -1 = última) */
+export function nthWeekday(week: number, weekday: number): string {
+  const masc = weekday >= 5
+  const ord: Record<number, [string, string]> = {
+    1: ['primeiro', 'primeira'], 2: ['segundo', 'segunda'], 3: ['terceiro', 'terceira'],
+    4: ['quarto', 'quarta'], [-1]: ['último', 'última'],
+  }
+  const [m, f] = ord[week] ?? ord[1]
+  return `${masc ? 'no' : 'na'} ${masc ? m : f} ${WEEKDAYS[weekday]}`
+}

@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import date, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session, object_session
 
 from ..db import get_db
 from ..deps import admin_membership, apartment_today, current_membership
-from ..models import ChecklistTemplate, Membership, RuleMode, RuleSlot, ScheduleRule
+from ..models import ChecklistTemplate, Membership, Recurrence, RuleMode, RuleSlot, ScheduleRule
 from ..scheduling import Away, base_assignee, load_away, monday_of, never_away, occurrence_dates
 from ..schemas import CurrentPersonIn, MyDayIn, RuleIn, RuleOut, RuleUpdate, SlotIn, SlotOut, TemplateRef
 from ..services import SlotSpec, current_rules, fixed_slots, set_current_person, update_rule
@@ -24,7 +24,7 @@ def _template_refs(rule: ScheduleRule) -> list[TemplateRef]:
 def _out(rule: ScheduleRule, names: dict[int, str], today, away: Away = never_away) -> RuleOut:
     # Próxima ocorrência que acontece (pula dias de quem está fora)
     nxt, who = None, None
-    for d in occurrence_dates(rule, today, today + timedelta(days=120)):
+    for d in occurrence_dates(rule, today, today + timedelta(days=400)):
         who = base_assignee(rule, d, away)
         if who is not None or not rule.slots:
             nxt = d
@@ -37,6 +37,10 @@ def _out(rule: ScheduleRule, names: dict[int, str], today, away: Away = never_aw
         mode=rule.mode,
         days_of_week=sorted(rule.days_of_week or []),
         duration_days=rule.duration_days,
+        recurrence=rule.recurrence or Recurrence.weekly,
+        every=rule.every or 1,
+        month_day=rule.month_day,
+        month_week=rule.month_week,
         rotation_unit=rule.rotation_unit,
         period=rule.period,
         offset=rule.offset,
@@ -53,9 +57,38 @@ def _out(rule: ScheduleRule, names: dict[int, str], today, away: Away = never_aw
     )
 
 
-def _check_overlap(mode: RuleMode, days: list[int], duration: int) -> None:
+def _cycle_start(rule: ScheduleRule, today) -> date:
+    """Onde começa o ciclo de uma tarefa nova.
+
+    Semanal toda semana: a segunda desta semana (como sempre foi). A cada N
+    semanas ou mensal: a primeira vez possível a partir de hoje, para "a cada 6
+    meses no dia 15", criada no dia 30, começar no próximo dia 15, e não daqui a
+    6 meses.
+    """
+    if rule.recurrence == Recurrence.weekly and rule.every == 1:
+        return monday_of(today)
+    every, rule.every = rule.every, 1
+    rule.anchor_date = today
+    first = next(iter(occurrence_dates(rule, today, today + timedelta(days=400))), today)
+    rule.every = every
+    return monday_of(first) if rule.recurrence == Recurrence.weekly else first
+
+
+def _check_recurrence(mode: RuleMode, recurrence: Recurrence, every: int, month_day: int | None,
+                      month_week: int | None, days: list[int]) -> None:
+    if mode == RuleMode.fixed and (recurrence != Recurrence.weekly or every != 1):
+        raise bad_request("Tarefas de dia fixo acontecem toda semana.")
+    if mode == RuleMode.rotation and recurrence == Recurrence.weekly and not days:
+        raise bad_request("Escolha pelo menos um dia da semana para o revezamento.")
+    if recurrence == Recurrence.monthly_day and month_day is None:
+        raise bad_request("Escolha o dia do mês.")
+    if recurrence == Recurrence.monthly_weekday and (month_week is None or len(set(days)) != 1):
+        raise bad_request("Escolha qual semana do mês e um dia da semana.")
+
+
+def _check_overlap(mode: RuleMode, days: list[int], duration: int, recurrence: Recurrence = Recurrence.weekly) -> None:
     """Num revezamento, uma vez não pode começar antes da anterior terminar."""
-    if mode != RuleMode.rotation or not days:
+    if mode != RuleMode.rotation or not days or recurrence != Recurrence.weekly:
         return
     starts = sorted(set(days))
     gaps = [b - a for a, b in zip(starts, starts[1:])] + [starts[0] + 7 - starts[-1]]
@@ -84,8 +117,6 @@ def _validate(db: Session, apartment_id: int, mode: RuleMode, template_ids: list
             for s in slots:
                 if s.weekday is not None and owner.setdefault(s.weekday, s.membership_id) != s.membership_id:
                     raise bad_request("Duas pessoas no mesmo dia da semana.")
-    if mode == RuleMode.rotation and days is not None and not days:
-        raise bad_request("Escolha pelo menos um dia da semana para o revezamento.")
 
 
 @router.get("", response_model=list[RuleOut])
@@ -98,7 +129,8 @@ def list_rules(me: Membership = Depends(current_membership), db: Session = Depen
 @router.post("", response_model=RuleOut, status_code=status.HTTP_201_CREATED)
 def create_rule(data: RuleIn, me: Membership = Depends(admin_membership), db: Session = Depends(get_db)):
     _validate(db, me.apartment_id, data.mode, data.template_ids, data.days_of_week, data.slots)
-    _check_overlap(data.mode, data.days_of_week, data.duration_days)
+    _check_recurrence(data.mode, data.recurrence, data.every, data.month_day, data.month_week, data.days_of_week)
+    _check_overlap(data.mode, data.days_of_week, data.duration_days, data.recurrence)
     today = apartment_today(me.apartment)
     rule = ScheduleRule(
         apartment_id=me.apartment_id,
@@ -107,6 +139,10 @@ def create_rule(data: RuleIn, me: Membership = Depends(admin_membership), db: Se
         mode=data.mode,
         days_of_week=sorted(set(data.days_of_week)) if data.mode == RuleMode.rotation else [],
         duration_days=data.duration_days,
+        recurrence=data.recurrence,
+        every=data.every,
+        month_day=data.month_day,
+        month_week=data.month_week,
         rotation_unit=data.rotation_unit,
         period=data.period,
         offset=data.offset,
@@ -119,6 +155,8 @@ def create_rule(data: RuleIn, me: Membership = Depends(admin_membership), db: Se
     if data.mode == RuleMode.fixed:
         specs = fixed_slots(specs)
     rule.slots = [RuleSlot(membership_id=s.membership_id, position=i, weekday=s.weekday) for i, s in enumerate(specs)]
+    if data.anchor_date is None:
+        rule.anchor_date = _cycle_start(rule, today)
     db.add(rule)
     db.commit()
     return _out(rule, member_names(db, me.apartment_id), today, load_away(db, me.apartment_id))
@@ -140,7 +178,11 @@ def patch_rule(
     if "days_of_week" in changes:
         changes["days_of_week"] = sorted(set(changes["days_of_week"]))
     _validate(db, me.apartment_id, rule.mode, changes.get("template_ids"), changes.get("days_of_week"), data.slots)
-    _check_overlap(rule.mode, changes.get("days_of_week", rule.days_of_week), changes.get("duration_days", rule.duration_days))
+    merged = {f: changes.get(f, getattr(rule, f)) for f in
+              ("recurrence", "every", "month_day", "month_week", "days_of_week", "duration_days")}
+    _check_recurrence(rule.mode, merged["recurrence"], merged["every"], merged["month_day"], merged["month_week"],
+                      merged["days_of_week"])
+    _check_overlap(rule.mode, merged["days_of_week"], merged["duration_days"], merged["recurrence"])
     slots = None
     if data.slots is not None:
         slots = [
