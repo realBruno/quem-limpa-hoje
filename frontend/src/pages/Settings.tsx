@@ -15,7 +15,7 @@ import { ArrowDown, ArrowUp, Copy, GripVertical, Plane, Plus, RefreshCw, Trash2,
 import { useState, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { api, type Apartment, type Duty, type JoinRequest, type Member, type Rule, type RuleMode, type Template } from '../api'
-import { WEEKDAYS, WEEKDAYS_SHORT, addDays, awayLabel, shortDay } from '../dates'
+import { WEEKDAYS, WEEKDAYS_SHORT, addDays, awayLabel, everyWeekday, joinPt, shortDay } from '../dates'
 import { useApartment, useAptId, useRules } from '../hooks'
 import { Avatar, ErrorBox, Loading, useConfirm, useToast } from '../ui'
 import { useContactEnabled } from './Contact'
@@ -144,7 +144,7 @@ function MyDays({ apt, rules }: { apt: Apartment; rules: Rule[] }) {
               ))}
             </div>
             <p className="hint">
-              {mine === null ? 'Você ainda não escolheu um dia.' : `Você limpa toda ${WEEKDAYS[mine]}.`} Dias riscados já são de alguém.
+              {mine === null ? 'Você ainda não escolheu um dia.' : `Você limpa ${everyWeekday([mine])}.`} Dias riscados já são de alguém.
             </p>
           </div>
         )
@@ -285,21 +285,12 @@ function Members({ apt }: { apt: Apartment }) {
 
 // ---------- Regras ----------
 
-function joinPt(items: string[]): string {
-  return items.length <= 1 ? items.join('') : `${items.slice(0, -1).join(', ')} e ${items.at(-1)}`
-}
-
 /** Uma frase do jeito que se explicaria para alguém da casa. */
 function ruleSentence(r: Rule): string {
   if (r.mode === 'fixed') return 'Cada pessoa tem o seu dia da semana, sempre o mesmo.'
-  const days = r.days_of_week.map((d) => WEEKDAYS[d])
   const isWeekend = (r.days_of_week.join() === '5' && r.duration_days === 2) || (r.days_of_week.join() === '5,6' && r.duration_days === 1)
-  // "Toda segunda", "Todo sábado" (sábado e domingo são masculinos)
-  const masc = r.days_of_week.every((d) => d >= 5)
-  const fem = r.days_of_week.every((d) => d < 5)
-  const when = isWeekend
-    ? 'Todo fim de semana (sábado e domingo)'
-    : fem ? `Toda ${joinPt(days)}` : masc ? `Todo ${joinPt(days)}` : `Toda semana, ${joinPt(days)}`
+  const every = everyWeekday(r.days_of_week)
+  const when = isWeekend ? 'Todo fim de semana (sábado e domingo)' : every.charAt(0).toUpperCase() + every.slice(1)
   const span = r.duration_days > 1 && !isWeekend ? `, durando ${r.duration_days} dias` : ''
   const turn = r.rotation_unit === 'occurrence'
     ? 'cada vez é de uma pessoa diferente'
