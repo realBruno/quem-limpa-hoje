@@ -76,6 +76,11 @@ class UserOut(ORM):
     name: str
     email: str
     email_verified: bool
+    google_linked: bool = False
+
+
+class ProvidersOut(BaseModel):
+    google: bool
 
 
 # ---------- Apartamentos e membros ----------

@@ -2,10 +2,11 @@ import secrets
 from datetime import timedelta
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response, status
+from fastapi.responses import RedirectResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .. import captcha, clock, mailer
+from .. import captcha, clock, google, mailer
 from ..config import get_settings
 from ..db import get_db
 from ..deps import apartment_today, current_user
@@ -19,6 +20,7 @@ from ..schemas import (
     ForgotIn,
     LoginIn,
     PasswordChangeIn,
+    ProvidersOut,
     RegisterIn,
     ResetIn,
     UserOut,
@@ -272,4 +274,106 @@ def delete_account(
 
 @router.get("/me", response_model=UserOut)
 def me(user: User = Depends(current_user)):
+    return user
+
+
+# ---------- Login com Google ----------
+
+GOOGLE_COOKIE = "qlh_google"
+GOOGLE_COOKIE_PATH = "/api/auth/google"
+
+
+def _safe_next(path: str | None) -> str:
+    """Só caminhos internos: impede usar o login para mandar a pessoa a outro site."""
+    if path and path.startswith("/") and not path.startswith("//") and "\\" not in path:
+        return path
+    return "/"
+
+
+@router.get("/providers", response_model=ProvidersOut)
+def providers():
+    return ProvidersOut(google=google.enabled())
+
+
+@router.get("/google/start")
+def google_start(request: Request, next: str | None = None):
+    """Leva para o Google, guardando state e PKCE num cookie assinado de 10 minutos."""
+    s = get_settings()
+    if not google.enabled():
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Login com Google não está disponível.")
+    ip = request.client.host if request.client else "?"
+    if not limiter.hit(f"google:{ip}", 30, s.rate_window_seconds):
+        raise _too_many()
+    state = secrets.token_urlsafe(24)
+    verifier, challenge = google.new_pkce()
+    resp = RedirectResponse(google.authorization_url(state, challenge), status_code=status.HTTP_302_FOUND)
+    resp.set_cookie(
+        GOOGLE_COOKIE,
+        create_link_token(0, "google", timedelta(minutes=10), state=state, verifier=verifier, next=_safe_next(next)),
+        max_age=600,
+        httponly=True,
+        samesite="lax",  # a volta do Google é uma navegação GET: o cookie vai junto
+        secure=s.cookie_secure,
+        path=GOOGLE_COOKIE_PATH,
+    )
+    return resp
+
+
+@router.get("/google/callback")
+def google_callback(
+    request: Request,
+    code: str | None = None,
+    state: str | None = None,
+    error: str | None = None,
+    db: Session = Depends(get_db),
+):
+    app_url = get_settings().app_url.rstrip("/")
+
+    def finish(path: str) -> RedirectResponse:
+        resp = RedirectResponse(f"{app_url}{path}", status_code=status.HTTP_302_FOUND)
+        resp.delete_cookie(GOOGLE_COOKIE, path=GOOGLE_COOKIE_PATH)
+        return resp
+
+    if error:
+        return finish("/?erro=google-cancelado")
+    saved = decode_link_token(request.cookies.get(GOOGLE_COOKIE) or "", "google")
+    if not saved or not code or not state or not secrets.compare_digest(state, str(saved.get("state", ""))):
+        return finish("/?erro=google-sessao")
+    try:
+        claims = google.validate(google.exchange(code, str(saved["verifier"])))
+    except google.GoogleError:
+        return finish("/?erro=google")
+    user = _google_user(db, claims)
+    resp = finish(_safe_next(saved.get("next")))
+    _set_session(resp, user)
+    return resp
+
+
+def _google_user(db: Session, claims: dict) -> User:
+    """Conta ligada a esse Google; senão, a do mesmo e-mail; senão, uma conta nova."""
+    sub, email = str(claims["sub"]), str(claims["email"]).lower()
+    now = clock.utcnow_naive()
+    user = db.scalar(select(User).where(User.google_sub == sub))
+    if user is None:
+        user = db.scalar(select(User).where(User.email == email))
+        if user is not None:
+            if user.email_verified_at is None:
+                # Quem cadastrou esse e-mail antes nunca provou ser dono dele: a senha
+                # dessa conta deixa de valer e as sessões caem (evita alguém cadastrar
+                # o seu e-mail antes e esperar você entrar pelo Google)
+                user.password_hash = hash_password(secrets.token_urlsafe(32))
+                user.session_version += 1
+                user.email_verified_at = now
+            user.google_sub = sub
+        else:
+            name = str(claims.get("name") or claims.get("given_name") or email.split("@")[0]).strip()[:80]
+            user = User(
+                name=name or "Morador",
+                email=email,
+                password_hash=hash_password(secrets.token_urlsafe(32)),  # sem senha: entra pelo Google
+                email_verified_at=now,
+                google_sub=sub,
+            )
+            db.add(user)
+    db.commit()
     return user

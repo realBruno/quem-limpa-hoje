@@ -6,7 +6,7 @@ export type RotationUnit = 'week' | 'occurrence'
 export type SwapKind = 'swap' | 'cover'
 export type SwapStatus = 'pending' | 'accepted' | 'declined' | 'cancelled'
 
-export interface User { name: string; email: string; email_verified: boolean }
+export interface User { name: string; email: string; email_verified: boolean; google_linked: boolean }
 export interface Absence { id: number; start: string; end: string | null }
 export interface Member {
   id: number
