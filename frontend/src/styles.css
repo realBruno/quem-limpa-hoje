@@ -247,6 +247,27 @@ textarea.input { min-height: 88px; resize: vertical; }
 
 /* ---------- Checklist ---------- */
 
+/* Checkbox dos formulários, no estilo do app (o checklist do dia tem a sua, em .check).
+   Continua sendo um <input type="checkbox"> de verdade: teclado e leitor de tela funcionam igual. */
+input[type='checkbox'] {
+  appearance: none; -webkit-appearance: none;
+  flex: none; display: inline-grid; place-content: center;
+  width: 20px; height: 20px; margin: 0;
+  border: 2px solid var(--lilas); border-radius: 6px; background: var(--superficie);
+  cursor: pointer; transition: background-color 0.15s, border-color 0.15s;
+}
+input[type='checkbox']::before {
+  content: ''; width: 11px; height: 11px; background: #fff;
+  clip-path: polygon(14% 44%, 0 65%, 50% 100%, 100% 16%, 80% 0%, 43% 62%);
+  transform: scale(0); transition: transform 0.12s ease-out;
+}
+input[type='checkbox']:checked { background: var(--roxo); border-color: var(--roxo); }
+input[type='checkbox']:checked::before { transform: scale(1); }
+input[type='checkbox']:hover:not(:disabled) { border-color: var(--roxo); }
+input[type='checkbox']:focus-visible { outline: none; box-shadow: var(--foco); }
+input[type='checkbox']:disabled { opacity: 0.5; cursor: default; }
+label:has(> input[type='checkbox']) { cursor: pointer; }
+
 .check { display: flex; align-items: flex-start; gap: 14px; padding: 14px 16px; cursor: pointer; }
 .check input { position: absolute; opacity: 0; pointer-events: none; }
 .check .box {
