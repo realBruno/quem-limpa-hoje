@@ -13,7 +13,7 @@ import { SortableContext, arrayMove, sortableKeyboardCoordinates, useSortable, v
 import { CSS } from '@dnd-kit/utilities'
 import { ArrowDown, ArrowUp, Copy, GripVertical, Plane, Plus, RefreshCw, Trash2, X } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { api, type Apartment, type Duty, type JoinRequest, type Member, type Rule, type RuleMode, type Template } from '../api'
 import { WEEKDAYS, WEEKDAYS_SHORT, addDays, awayLabel, shortDay } from '../dates'
 import { useApartment, useAptId, useRules } from '../hooks'
@@ -884,6 +884,7 @@ export default function Settings() {
       <Rules apt={apt.data} templates={templates.data} />
       <Checklists apt={apt.data} templates={templates.data} />
       <ApartmentSettings apt={apt.data} />
+      <Link to="/ajuda" className="btn ghost">Perguntas frequentes</Link>
       <button className="btn ghost danger" onClick={async () => {
         const ok = await ask({ title: 'Sair deste apartamento?', message: 'Você sai da escala a partir de hoje. Para voltar, vai precisar de um código de convite novo.', confirmText: 'Sair', danger: true })
         if (ok) leave.mutate()
