@@ -98,20 +98,33 @@ def test_forgot_is_rate_limited(outbox):
     assert codes == [204, 204, 204, 429]
 
 
-def test_mailer_without_smtp_logs_link_only_in_development(monkeypatch, caplog):
+def test_mailer_without_smtp_logs_link_only_on_localhost(monkeypatch, caplog):
     from app import mailer
     from app.config import get_settings
 
     s = get_settings()
     monkeypatch.setattr(s, "smtp_host", "")
-    monkeypatch.setattr(s, "cookie_secure", False)
+    monkeypatch.setattr(s, "app_url", "http://localhost:8080")
     mailer.send("x@ufba.br", "Assunto", "link secreto")
     assert "link secreto" in caplog.text
     caplog.clear()
-    monkeypatch.setattr(s, "cookie_secure", True)
+    # Deploy em HTTP numa rede (sem COOKIE_SECURE): continua fora do log
+    monkeypatch.setattr(s, "app_url", "http://192.168.0.10:8080")
+    monkeypatch.setattr(s, "cookie_secure", False)
     mailer.send("x@ufba.br", "Assunto", "link secreto")
-    assert "link secreto" not in caplog.text
+    assert "link secreto" not in caplog.text and "x@ufba.br" not in caplog.text
     assert "não foi enviado" in caplog.text
+
+
+def test_email_links_carry_the_token_in_the_fragment(outbox):
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    register("Eli", "eli@ufba.br")
+    TestClient(app).post("/api/auth/forgot", json={"email": "eli@ufba.br"})
+    for _, _, body in outbox:
+        assert "#token=" in body and "?token=" not in body
 
 
 def test_reserved_domains_never_reach_smtp(monkeypatch, caplog):

@@ -65,7 +65,8 @@ def _ensure_strong(password: str, name: str, email: str) -> None:
 
 def _send_verification(tasks: BackgroundTasks, user: User) -> None:
     token = create_link_token(user.id, "verify", VERIFY_TTL, email=user.email)
-    link = f"{get_settings().app_url}/verificar-email?token={token}"
+    # Token no fragmento (#): o navegador não manda para o servidor, então não vai para log nenhum
+    link = f"{get_settings().app_url}/verificar-email#token={token}"
     tasks.add_task(
         mailer.send,
         user.email,
@@ -195,7 +196,7 @@ def forgot_password(data: ForgotIn, request: Request, tasks: BackgroundTasks, db
         return
     # sv: o link deixa de valer quando a senha muda (inclusive por ele mesmo)
     token = create_link_token(user.id, "reset", RESET_TTL, sv=user.session_version, email=user.email)
-    link = f"{s.app_url}/redefinir-senha?token={token}"
+    link = f"{s.app_url}/redefinir-senha#token={token}"  # fragmento: fora dos logs
     tasks.add_task(
         mailer.send,
         user.email,

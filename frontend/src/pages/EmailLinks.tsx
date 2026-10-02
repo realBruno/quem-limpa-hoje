@@ -5,9 +5,16 @@ import { useNavigate } from 'react-router-dom'
 import { api } from '../api'
 import { ErrorBox } from '../ui'
 
-/** Lê o token da URL uma vez e tira ele da barra de endereço (e do histórico). */
+/** Lê o token da URL uma vez e tira ele da barra de endereço (e do histórico).
+ *  Os links novos trazem o token no fragmento (#token=…), que não chega ao servidor
+ *  nem aos logs; os antigos (?token=…) continuam valendo. */
 function useLinkToken(): string {
-  const [token] = useState(() => new URLSearchParams(window.location.search).get('token') ?? '')
+  const [token] = useState(
+    () =>
+      new URLSearchParams(window.location.hash.slice(1)).get('token') ??
+      new URLSearchParams(window.location.search).get('token') ??
+      '',
+  )
   useEffect(() => {
     window.history.replaceState(null, '', window.location.pathname)
   }, [])
