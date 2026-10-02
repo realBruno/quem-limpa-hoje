@@ -62,6 +62,14 @@ hotfix/40-y ─────────────PR─────────
 - O modelo do PR já traz `Closes #<card>`: preencha com o número. Assim o card **fecha sozinho quando a mudança chega na `main`** (o GitHub só fecha cards por merges na branch padrão). Até lá, ele fica em **Teste**.
 - Ao abrir o PR, mova o card para **Teste**.
 
+## Dependências do backend
+
+As versões ficam **travadas** em `backend/requirements.txt` (exatas, com hashes), gerado a partir de `backend/requirements.in`; o mesmo para `requirements-dev`. Nada muda de versão sem alguém pedir.
+
+- **Adicionar ou mudar uma dependência**: edite o `.in` e rode `scripts/travar-dependencias.sh` (precisa do Docker).
+- **Atualizar tudo**: `scripts/travar-dependencias.sh --upgrade`, num PR próprio, com o CI rodando.
+- Não edite os `.txt` à mão.
+
 ## Commits
 
 Mensagens no formato [Conventional Commits](https://www.conventionalcommits.org/pt-br/), em português:
