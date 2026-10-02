@@ -275,7 +275,8 @@ class RuleOut(BaseModel):
 
 
 class MyDayIn(BaseModel):
-    weekday: Weekday | None
+    weekdays: Annotated[list[Weekday], Field(max_length=7)] | None = None  # um ou mais dias; [] = nenhum
+    weekday: Weekday | None = None  # formato antigo, um dia só
 
 
 class CurrentPersonIn(BaseModel):

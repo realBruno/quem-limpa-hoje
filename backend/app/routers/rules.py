@@ -9,7 +9,7 @@ from ..deps import admin_membership, apartment_today, current_membership
 from ..models import ChecklistTemplate, Membership, RuleMode, RuleSlot, ScheduleRule
 from ..scheduling import Away, base_assignee, load_away, monday_of, never_away, occurrence_dates
 from ..schemas import CurrentPersonIn, MyDayIn, RuleIn, RuleOut, RuleUpdate, SlotIn, SlotOut, TemplateRef
-from ..services import SlotSpec, current_rules, set_current_person, update_rule
+from ..services import SlotSpec, current_rules, fixed_slots, set_current_person, update_rule
 from ..views import active_member, bad_request, get_rule, member_names
 
 router = APIRouter(prefix="/api/apartments/{apartment_id}/rules", tags=["regras"])
@@ -64,14 +64,16 @@ def _validate(db: Session, apartment_id: int, mode: RuleMode, template_ids: list
                 raise bad_request("Checklist inválida.")
     if slots is not None:
         ids = [s.membership_id for s in slots]
-        if len(ids) != len(set(ids)):
-            raise bad_request("Uma pessoa aparece duas vezes na regra.")
-        for mid in ids:
+        # Revezamento: cada pessoa uma vez na ordem. Dia fixo: pode ter vários dias
+        if mode == RuleMode.rotation and len(ids) != len(set(ids)):
+            raise bad_request("Uma pessoa aparece duas vezes no revezamento.")
+        for mid in set(ids):
             active_member(db, apartment_id, mid)
         if mode == RuleMode.fixed:
-            wds = [s.weekday for s in slots if s.weekday is not None]
-            if len(wds) != len(set(wds)):
-                raise bad_request("Duas pessoas no mesmo dia da semana.")
+            owner: dict[int, int] = {}
+            for s in slots:
+                if s.weekday is not None and owner.setdefault(s.weekday, s.membership_id) != s.membership_id:
+                    raise bad_request("Duas pessoas no mesmo dia da semana.")
     if mode == RuleMode.rotation and days is not None and not days:
         raise bad_request("Escolha pelo menos um dia da semana para o revezamento.")
 
@@ -102,14 +104,10 @@ def create_rule(data: RuleIn, me: Membership = Depends(admin_membership), db: Se
         self_pick=data.self_pick,
         auto_include_new=data.auto_include_new,
     )
-    rule.slots = [
-        RuleSlot(
-            membership_id=s.membership_id,
-            position=i,
-            weekday=s.weekday if data.mode == RuleMode.fixed else None,
-        )
-        for i, s in enumerate(data.slots)
-    ]
+    specs = [SlotSpec(s.membership_id, s.weekday if data.mode == RuleMode.fixed else None) for s in data.slots]
+    if data.mode == RuleMode.fixed:
+        specs = fixed_slots(specs)
+    rule.slots = [RuleSlot(membership_id=s.membership_id, position=i, weekday=s.weekday) for i, s in enumerate(specs)]
     db.add(rule)
     db.commit()
     return _out(rule, member_names(db, me.apartment_id), today, load_away(db, me.apartment_id))
@@ -136,6 +134,8 @@ def patch_rule(
         slots = [
             SlotSpec(s.membership_id, s.weekday if rule.mode == RuleMode.fixed else None) for s in data.slots
         ]
+        if rule.mode == RuleMode.fixed:
+            slots = fixed_slots(slots)
     new = update_rule(db, rule, today, changes=changes, slots=slots)
     db.commit()
     return _out(new, member_names(db, me.apartment_id), today, load_away(db, me.apartment_id))
@@ -156,25 +156,32 @@ def pick_my_day(
     me: Membership = Depends(current_membership),
     db: Session = Depends(get_db),
 ):
-    """Numa regra de dia fixo, cada pessoa escolhe (ou troca) o próprio dia."""
+    """Numa regra de dia fixo, cada pessoa escolhe os próprios dias (um ou mais)."""
     today = apartment_today(me.apartment)
     rule = get_rule(db, me.apartment_id, rule_id)
     if rule.mode != RuleMode.fixed:
         raise bad_request("Só dá para escolher o dia em regras de dia fixo.")
     if not rule.self_pick and me.role.value != "admin":
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Nesta regra, quem define os dias é o admin.")
-    if data.weekday is not None and any(
-        s.weekday == data.weekday and s.membership_id != me.id for s in rule.slots
-    ):
+    if data.weekdays is not None:
+        wanted = set(data.weekdays)
+    else:  # formato antigo: um dia só
+        wanted = {data.weekday} if data.weekday is not None else set()
+    if any(s.weekday in wanted and s.membership_id != me.id for s in rule.slots):
         raise bad_request("Esse dia já é de outra pessoa.")
-    slots = [SlotSpec(s.membership_id, s.weekday) for s in rule.slots]
-    for s in slots:
-        if s.membership_id == me.id:
-            s.weekday = data.weekday
-            break
-    else:
-        slots.append(SlotSpec(me.id, data.weekday))
-    new = update_rule(db, rule, today, slots=slots)
+    # Mantém a posição de cada um; os dias de quem escolhe são trocados pelos novos
+    mine = [SlotSpec(me.id, wd) for wd in sorted(wanted)] or [SlotSpec(me.id, None)]
+    slots: list[SlotSpec] = []
+    placed = False
+    for s in rule.slots:
+        if s.membership_id != me.id:
+            slots.append(SlotSpec(s.membership_id, s.weekday))
+        elif not placed:
+            slots.extend(mine)
+            placed = True
+    if not placed:
+        slots.extend(mine)
+    new = update_rule(db, rule, today, slots=fixed_slots(slots))
     db.commit()
     return _out(new, member_names(db, me.apartment_id), today, load_away(db, me.apartment_id))
 

@@ -114,37 +114,38 @@ function JoinRequests({ apt }: { apt: Apartment }) {
 
 function MyDays({ apt, rules }: { apt: Apartment; rules: Rule[] }) {
   const pick = useAction((body) => {
-    const { rule, weekday } = body as { rule: number; weekday: number | null }
-    return api.put(`/apartments/${apt.id}/rules/${rule}/my-day`, { weekday })
-  }, 'Dia atualizado')
+    const { rule, weekdays } = body as { rule: number; weekdays: number[] }
+    return api.put(`/apartments/${apt.id}/rules/${rule}/my-day`, { weekdays })
+  }, 'Dias atualizados')
   const fixed = rules.filter((r) => r.mode === 'fixed' && (r.self_pick || apt.me.role === 'admin'))
   if (!fixed.length) return null
   return (
     <section className="stack">
-      <h2>Seu dia de limpeza</h2>
+      <h2>Seus dias de limpeza</h2>
       {fixed.map((r) => {
-        const mine = r.slots.find((s) => s.membership_id === apt.me.id)?.weekday ?? null
+        const mine = r.slots.filter((s) => s.membership_id === apt.me.id && s.weekday !== null).map((s) => s.weekday!)
         const taken = new Map(r.slots.filter((s) => s.weekday !== null && s.membership_id !== apt.me.id).map((s) => [s.weekday!, s.name]))
         return (
           <div key={r.id} className="panel stack">
             <p style={{ fontWeight: 600 }}>{r.name}</p>
-            <div className="chips" role="group" aria-label={`Seu dia em ${r.name}`}>
+            <div className="chips" role="group" aria-label={`Seus dias em ${r.name}`}>
               {WEEKDAYS_SHORT.map((label, wd) => (
                 <button
                   key={wd}
                   type="button"
                   className="chip"
-                  aria-pressed={mine === wd}
+                  aria-pressed={mine.includes(wd)}
                   disabled={taken.has(wd) || pick.isPending}
                   title={taken.has(wd) ? `Dia de ${taken.get(wd)}` : WEEKDAYS[wd]}
-                  onClick={() => pick.mutate({ rule: r.id, weekday: mine === wd ? null : wd })}
+                  onClick={() => pick.mutate({ rule: r.id, weekdays: mine.includes(wd) ? mine.filter((x) => x !== wd) : [...mine, wd] })}
                 >
                   {label}
                 </button>
               ))}
             </div>
             <p className="hint">
-              {mine === null ? 'Você ainda não escolheu um dia.' : `Você limpa ${everyWeekday([mine])}.`} Dias riscados já são de alguém.
+              {mine.length === 0 ? 'Você ainda não escolheu um dia.' : `Você limpa ${everyWeekday(mine)}.`} Toque para marcar ou
+              desmarcar; dá para escolher mais de um. Dias riscados já são de alguém.
             </p>
           </div>
         )
@@ -287,7 +288,7 @@ function Members({ apt }: { apt: Apartment }) {
 
 /** Uma frase do jeito que se explicaria para alguém da casa. */
 function ruleSentence(r: Rule): string {
-  if (r.mode === 'fixed') return 'Cada pessoa tem o seu dia da semana, sempre o mesmo.'
+  if (r.mode === 'fixed') return 'Cada pessoa tem os seus dias da semana, sempre os mesmos.'
   const isWeekend = (r.days_of_week.join() === '5' && r.duration_days === 2) || (r.days_of_week.join() === '5,6' && r.duration_days === 1)
   const every = everyWeekday(r.days_of_week)
   const when = isWeekend ? 'Todo fim de semana (sábado e domingo)' : every.charAt(0).toUpperCase() + every.slice(1)
@@ -481,7 +482,10 @@ function RuleEditor({ apt, rule, templates, rules, onClose }: { apt: Apartment; 
       {!rule && (
         <div className="stack" style={{ gap: 6 }}>
           <div className="segmented" role="group" aria-label="Tipo de tarefa">
-            <button type="button" aria-pressed={mode === 'rotation'} onClick={() => setMode('rotation')}>Revezamento</button>
+            <button type="button" aria-pressed={mode === 'rotation'} onClick={() => {
+            setMode('rotation')
+            set('slots', [...new Set(d.slots.map((s) => s.membership_id))].map((membership_id) => ({ membership_id, weekday: null })))
+          }}>Revezamento</button>
             <button type="button" aria-pressed={mode === 'fixed'} onClick={() => setMode('fixed')}>Dia fixo por pessoa</button>
           </div>
           <p className="hint">
@@ -563,19 +567,44 @@ function RuleEditor({ apt, rule, templates, rules, onClose }: { apt: Apartment; 
         </>
       ) : (
         <div className="stack" style={{ gap: 8 }}>
-          <span style={{ fontWeight: 600, fontSize: '0.92rem' }}>Dia de cada um</span>
+          <span style={{ fontWeight: 600, fontSize: '0.92rem' }}>Dias de cada um</span>
+          <span className="hint">Cada pessoa pode ter um ou mais dias; um dia é de uma pessoa só.</span>
           <div className="list">
-            {d.slots.map((s) => (
-              <div key={s.membership_id} className="list-row" style={{ padding: '8px 12px' }}>
-                <Avatar name={names.get(s.membership_id)} id={s.membership_id} size="sm" />
-                <span className="grow">{names.get(s.membership_id) ?? 'Ex-morador'}</span>
-                <select className="input" style={{ width: 130 }} value={s.weekday ?? ''} onChange={(e) => set('slots', d.slots.map((x) => x === s ? { ...x, weekday: e.target.value === '' ? null : Number(e.target.value) } : x))}>
-                  <option value="">Sem dia</option>
-                  {WEEKDAYS.map((w, wd) => <option key={wd} value={wd} disabled={d.slots.some((o) => o !== s && o.weekday === wd)}>{w}</option>)}
-                </select>
-                <button type="button" className="icon-btn" aria-label="Tirar da tarefa" onClick={() => set('slots', d.slots.filter((x) => x !== s))}><X size={16} /></button>
-              </div>
-            ))}
+            {[...new Set(d.slots.map((s) => s.membership_id))].map((mid) => {
+              const days = d.slots.filter((s) => s.membership_id === mid && s.weekday !== null).map((s) => s.weekday!)
+              const toggle = (wd: number) => {
+                const next = days.includes(wd) ? days.filter((x) => x !== wd) : [...days, wd]
+                const others = d.slots.filter((s) => s.membership_id !== mid)
+                const own = next.length ? next.map((weekday) => ({ membership_id: mid, weekday })) : [{ membership_id: mid, weekday: null }]
+                set('slots', [...others, ...own])
+              }
+              const name = names.get(mid) ?? 'Ex-morador'
+              return (
+                <div key={mid} className="list-row" style={{ padding: '8px 12px', flexWrap: 'wrap' }}>
+                  <Avatar name={name} id={mid} size="sm" />
+                  <span className="grow">{name}</span>
+                  <button type="button" className="icon-btn" aria-label={`Tirar ${name} da tarefa`} onClick={() => set('slots', d.slots.filter((x) => x.membership_id !== mid))}><X size={16} /></button>
+                  <div className="chips" role="group" aria-label={`Dias de ${name}`} style={{ width: '100%' }}>
+                    {WEEKDAYS_SHORT.map((label, wd) => {
+                      const owner = d.slots.find((o) => o.weekday === wd && o.membership_id !== mid)
+                      return (
+                        <button
+                          key={wd}
+                          type="button"
+                          className="chip"
+                          aria-pressed={days.includes(wd)}
+                          disabled={!!owner}
+                          title={owner ? `Dia de ${names.get(owner.membership_id) ?? 'outra pessoa'}` : WEEKDAYS[wd]}
+                          onClick={() => toggle(wd)}
+                        >
+                          {label}
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+              )
+            })}
           </div>
           <label className="row small"><input type="checkbox" checked={d.self_pick} onChange={(e) => set('self_pick', e.target.checked)} /> Cada morador pode escolher o próprio dia</label>
         </div>
