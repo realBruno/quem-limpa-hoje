@@ -15,7 +15,7 @@ import { ArrowDown, ArrowUp, Copy, GripVertical, Plane, Plus, RefreshCw, Trash2,
 import { useState, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { api, type Apartment, type Duty, type JoinRequest, type Member, type Recurrence, type Rule, type RuleMode, type Scoreboard, type Template } from '../api'
-import { WEEKDAYS, WEEKDAYS_SHORT, addDays, awayLabel, everyWeekday, joinPt, nthWeekday, onWeekdays, shortDay, spanLabel, spansOverlap } from '../dates'
+import { WEEKDAYS, WEEKDAYS_SHORT, addDays, awayLabel, everyWeekday, joinPt, nthWeekday, onWeekdays, shortDay, since, spanLabel, spansOverlap } from '../dates'
 import { useApartment, useAptId, useRules } from '../hooks'
 import { Avatar, ErrorBox, Loading, useConfirm, useToast } from '../ui'
 import { useContactEnabled } from './Contact'
@@ -303,6 +303,7 @@ function Members({ apt }: { apt: Apartment }) {
 /** Uma frase do jeito que se explicaria para alguém da casa. */
 function ruleSentence(r: Rule): string {
   if (r.mode === 'fixed') return 'Cada pessoa tem os seus dias da semana, sempre os mesmos.'
+  if (r.mode === 'on_demand') return 'Sem dia marcado: quem fizer aperta "Eu fiz" na tela Hoje. A vez é de quem fez menos nos últimos 30 dias.'
   if (r.recurrence !== 'weekly') {
     const often = r.every === 1 ? 'Todo mês' : `A cada ${r.every} meses`
     const when = r.recurrence === 'monthly_day'
@@ -345,6 +346,20 @@ function RuleCard({ apt, rule, upcoming, onEdit }: { apt: Apartment; rule: Rule;
           {fixedDays.length ? fixedDays.map((s) => `${WEEKDAYS_SHORT[s.weekday!]}: ${s.membership_id === apt.me.id ? 'você' : s.name}`).join(' · ') : 'Ninguém escolheu dia ainda.'}
           {noDay.length > 0 && <span className="muted"> · sem dia: {joinPt(noDay)}</span>}
         </p>
+      ) : rule.on_demand ? (
+        <>
+          <p className="small">
+            {rule.on_demand.counts.length
+              ? <>Nos últimos 30 dias: {rule.on_demand.counts.map((c) => `${c.membership_id === apt.me.id ? 'você' : c.name} ${c.count}×`).join(' · ')}</>
+              : 'Ninguém participa ainda.'}
+          </p>
+          {rule.on_demand.suggested && (
+            <p className="small">
+              Vez de: <strong>{rule.on_demand.suggested.membership_id === apt.me.id ? 'você' : rule.on_demand.suggested.name}</strong>
+              {rule.on_demand.last_at && <span className="muted"> · última vez: {rule.on_demand.last_name}, {since(rule.on_demand.last_at, apt.today)}</span>}
+            </p>
+          )}
+        </>
       ) : (
         <p className="small">Ordem: {rule.slots.map((s) => s.name).join(' → ') || 'ninguém ainda'} → e volta ao começo</p>
       )}
@@ -366,8 +381,8 @@ function RuleCard({ apt, rule, upcoming, onEdit }: { apt: Apartment; rule: Rule;
         </div>
       )}
       <p className="muted small">
-        {rule.templates.length === 1 ? 'Checklist' : 'Checklists'}: {rule.templates.map((t) => t.name).join(' + ')}
-        {' · '}vale {rule.weight} {rule.weight === 1 ? 'ponto' : 'pontos'}
+        {rule.templates.length > 0 && `${rule.templates.length === 1 ? 'Checklist' : 'Checklists'}: ${rule.templates.map((t) => t.name).join(' + ')} · `}
+        {rule.on_demand ? 'cada vez vale' : 'vale'} {rule.weight} {rule.weight === 1 ? 'ponto' : 'pontos'}
       </p>
     </div>
   )
@@ -434,7 +449,7 @@ function SortableOrder({ slots, names, onChange }: { slots: Slot[]; names: Map<n
     const to = slots.findIndex((s) => s.membership_id === over.id)
     onChange(arrayMove(slots, from, to))
   }
-  if (slots.length === 0) return <div className="list"><p className="empty">Ninguém no revezamento ainda.</p></div>
+  if (slots.length === 0) return <div className="list"><p className="empty">Ninguém na lista ainda.</p></div>
   return (
     <DndContext
       sensors={sensors}
@@ -566,6 +581,14 @@ function Frequency({ d, setD }: { d: Draft; setD: (f: (prev: Draft) => Draft) =>
   )
 }
 
+const MODE_LABEL: Record<RuleMode, string> = { rotation: 'Revezamento', fixed: 'Dia fixo por pessoa', on_demand: 'Quando precisar' }
+const MODE_HINT: Record<RuleMode, string> = {
+  rotation: 'A tarefa passa de uma pessoa para a próxima, numa ordem. Bom para lixo, fim de semana, banheiro.',
+  fixed: 'Cada pessoa tem o seu dia da semana, sempre o mesmo. Bom para a limpeza geral.',
+  on_demand: 'Sem dia marcado: quando alguém faz, aperta "Eu fiz". Bom para comprar papel higiênico, trocar o filtro, descongelar a geladeira.',
+}
+const MODE_EXAMPLE: Record<RuleMode, string> = { rotation: 'Lixo', fixed: 'Limpeza da semana', on_demand: 'Comprar papel higiênico' }
+
 function RuleEditor({ apt, rule, templates, rules, onClose }: { apt: Apartment; rule: Rule | null; templates: Template[]; rules: Rule[]; onClose: () => void }) {
   const toast = useToast()
   const ask = useConfirm()
@@ -579,6 +602,7 @@ function RuleEditor({ apt, rule, templates, rules, onClose }: { apt: Apartment; 
   const save = useMutation({
     mutationFn: () => {
       const body: Record<string, unknown> = { ...d, mode }
+      if (mode === 'on_demand') body.template_ids = [] // sem checklist
       if (!rule) return api.post(`/apartments/${apt.id}/rules`, body)
       const orig = draftFrom(rule, templates, rule.mode) as Record<string, unknown>
       const diff = Object.fromEntries(
@@ -611,23 +635,24 @@ function RuleEditor({ apt, rule, templates, rules, onClose }: { apt: Apartment; 
       {!rule && (
         <div className="stack" style={{ gap: 6 }}>
           <div className="segmented" role="group" aria-label="Tipo de tarefa">
-            <button type="button" aria-pressed={mode === 'rotation'} onClick={() => {
-            setMode('rotation')
-            set('slots', [...new Set(d.slots.map((s) => s.membership_id))].map((membership_id) => ({ membership_id, weekday: null })))
-          }}>Revezamento</button>
-            <button type="button" aria-pressed={mode === 'fixed'} onClick={() => setMode('fixed')}>Dia fixo por pessoa</button>
+            {(['rotation', 'fixed', 'on_demand'] as const).map((m) => (
+              <button key={m} type="button" aria-pressed={mode === m} onClick={() => {
+                setMode(m)
+                // Revezamento e "quando precisar": cada pessoa uma vez, sem dia
+                if (m !== 'fixed') set('slots', [...new Set(d.slots.map((s) => s.membership_id))].map((membership_id) => ({ membership_id, weekday: null })))
+              }}>
+                {MODE_LABEL[m]}
+              </button>
+            ))}
           </div>
-          <p className="hint">
-            {mode === 'rotation'
-              ? 'A tarefa passa de uma pessoa para a próxima, numa ordem. Bom para lixo, fim de semana, banheiro.'
-              : 'Cada pessoa tem o seu dia da semana, sempre o mesmo. Bom para a limpeza geral.'}
-          </p>
+          <p className="hint">{MODE_HINT[mode]}</p>
         </div>
       )}
       <label className="field">
         Nome
-        <input className="input" required maxLength={80} value={d.name} onChange={(e) => set('name', e.target.value)} placeholder={mode === 'rotation' ? 'Lixo' : 'Limpeza da semana'} />
+        <input className="input" required maxLength={80} value={d.name} onChange={(e) => set('name', e.target.value)} placeholder={MODE_EXAMPLE[mode]} />
       </label>
+      {mode !== 'on_demand' && (
       <div className="stack" style={{ gap: 8 }}>
         <span style={{ fontWeight: 600, fontSize: '0.92rem' }}>Checklists</span>
         <div className="chips" role="group" aria-label="Checklists da tarefa">
@@ -649,6 +674,7 @@ function RuleEditor({ apt, rule, templates, rules, onClose }: { apt: Apartment; 
         </div>
         <p className="hint">Escolha uma ou mais. No dia da limpeza, os itens aparecem juntos, na ordem em que você marcou.</p>
       </div>
+      )}
 
       {mode === 'rotation' ? (
         <>
@@ -718,7 +744,7 @@ function RuleEditor({ apt, rule, templates, rules, onClose }: { apt: Apartment; 
             <SortableOrder slots={d.slots} names={names} onChange={(slots) => set('slots', slots)} />
           </div>
         </>
-      ) : (
+      ) : mode === 'fixed' ? (
         <div className="stack" style={{ gap: 8 }}>
           <span style={{ fontWeight: 600, fontSize: '0.92rem' }}>Dias de cada um</span>
           <span className="hint">Cada pessoa pode ter um ou mais dias; um dia é de uma pessoa só.</span>
@@ -761,6 +787,12 @@ function RuleEditor({ apt, rule, templates, rules, onClose }: { apt: Apartment; 
           </div>
           <label className="row small"><input type="checkbox" checked={d.self_pick} onChange={(e) => set('self_pick', e.target.checked)} /> Cada morador pode escolher o próprio dia</label>
         </div>
+      ) : (
+        <div className="stack" style={{ gap: 8 }}>
+          <span style={{ fontWeight: 600, fontSize: '0.92rem' }}>Quem participa</span>
+          <span className="hint">A vez sugerida é de quem fez menos vezes nos últimos 30 dias. No empate, de quem fez há mais tempo e, depois, esta ordem.</span>
+          <SortableOrder slots={d.slots} names={names} onChange={(slots) => set('slots', slots)} />
+        </div>
       )}
 
       {outside.length > 0 && (
@@ -778,13 +810,15 @@ function RuleEditor({ apt, rule, templates, rules, onClose }: { apt: Apartment; 
         <select className="input" value={d.weight} onChange={(e) => set('weight', Number(e.target.value))}>
           {[1, 2, 3, 4, 5].map((n) => <option key={n} value={n}>{n === 1 ? '1 ponto' : `${n} pontos`}</option>)}
         </select>
-        <span className="hint">Tarefas mais pesadas valem mais (ex.: banheiro 3, lixo 1). O placar soma as limpezas concluídas dos últimos 30 dias.</span>
+        <span className="hint">
+          Tarefas mais pesadas valem mais (ex.: banheiro 3, lixo 1). O placar soma {mode === 'on_demand' ? 'cada "Eu fiz"' : 'as limpezas concluídas'} dos últimos 30 dias.
+        </span>
       </label>
 
       {rule && <p className="hint">Mudanças valem a partir de hoje. O histórico fica como estava.</p>}
       {error && <p className="error-text" role="alert">{error}</p>}
       <div className="row wrap">
-        <button className="btn primary" disabled={save.isPending || !d.template_ids.length}>{rule ? 'Salvar' : 'Criar tarefa'}</button>
+        <button className="btn primary" disabled={save.isPending || (mode !== 'on_demand' && !d.template_ids.length)}>{rule ? 'Salvar' : 'Criar tarefa'}</button>
         {rule && (
           <button type="button" className="btn ghost danger" onClick={async () => {
             const ok = await ask({ title: `Encerrar ${rule.name}?`, message: 'A tarefa some da escala a partir de hoje. O histórico continua.', confirmText: 'Encerrar', danger: true })

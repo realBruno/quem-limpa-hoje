@@ -16,8 +16,11 @@ from ..models import (
     JoinRequest,
     JoinStatus,
     Membership,
+    ScheduleRule,
     SwapRequest,
     SwapStatus,
+    TaskLog,
+    utcnow,
 )
 from ..scheduling import Duty, compute_schedule, get_duty, move_options, rule_items
 from ..schemas import (
@@ -176,7 +179,8 @@ def scoreboard(me: Membership = Depends(current_membership), db: Session = Depen
     """Placar dos últimos 30 dias: pontos (peso das tarefas) das limpezas concluídas.
 
     Concluída = checklist todo marcado (ou tarefa sem itens). Só conta o que já
-    terminou; quem está fora não é escalado, então não perde pontos.
+    terminou; quem está fora não é escalado, então não perde pontos. Tarefas sem
+    dia marcado contam cada "eu fiz" dos últimos 30 dias.
     """
     today = apartment_today(me.apartment)
     names = member_names(db, me.apartment_id)
@@ -196,6 +200,16 @@ def scoreboard(me: Membership = Depends(current_membership), db: Session = Depen
             s.points += d.rule.weight or 1
         else:
             s.missed += 1
+    # Tarefas sem dia marcado: cada "eu fiz" conta como uma limpeza feita
+    logs = db.execute(
+        select(TaskLog.membership_id, ScheduleRule.weight)
+        .join(ScheduleRule, ScheduleRule.id == TaskLog.rule_id)
+        .where(ScheduleRule.apartment_id == me.apartment_id, TaskLog.done_at >= utcnow() - timedelta(days=SCOREBOARD_DAYS))
+    )
+    for mid, weight in logs:
+        if mid in scores:
+            scores[mid].done += 1
+            scores[mid].points += weight or 1
     ordered = sorted(scores.values(), key=lambda s: (-s.points, s.name))
     return ScoreboardOut(days=SCOREBOARD_DAYS, scores=ordered)
 

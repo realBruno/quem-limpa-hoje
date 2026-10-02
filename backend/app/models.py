@@ -46,6 +46,7 @@ class Role(str, enum.Enum):
 class RuleMode(str, enum.Enum):
     fixed = "fixed"  # cada pessoa tem o seu dia da semana
     rotation = "rotation"  # rodízio entre pessoas numa ordem
+    on_demand = "on_demand"  # sem dia marcado: quem fizer registra ("eu fiz")
 
 
 class RotationUnit(str, enum.Enum):
@@ -250,6 +251,17 @@ class ScheduleRule(Base):
     slots: Mapped[list["RuleSlot"]] = relationship(
         back_populates="rule", order_by="RuleSlot.position", cascade="all, delete-orphan"
     )
+
+
+class TaskLog(Base):
+    """Registro de "eu fiz" numa tarefa sem dia marcado (quando precisar)."""
+
+    __tablename__ = "task_logs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    rule_id: Mapped[int] = mapped_column(ForeignKey("schedule_rules.id"), index=True)
+    membership_id: Mapped[int] = mapped_column(ForeignKey("memberships.id"))
+    done_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class RuleSlot(Base):

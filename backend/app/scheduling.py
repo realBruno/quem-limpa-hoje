@@ -60,6 +60,8 @@ def months_between(a: date, b: date) -> int:
 
 def occurs_on(rule: ScheduleRule, d: date) -> bool:
     """A regra tem uma ocorrência começando em d? (sem olhar validade nem ajustes)"""
+    if rule.mode == RuleMode.on_demand:  # sem dia marcado: nunca entra na escala
+        return False
     recurrence = rule.recurrence or Recurrence.weekly
     every = max(rule.every or 1, 1)
     if recurrence == Recurrence.weekly:

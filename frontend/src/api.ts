@@ -1,7 +1,7 @@
 // Cliente da API e tipos (espelham app/schemas.py)
 
 export type Role = 'admin' | 'member'
-export type RuleMode = 'fixed' | 'rotation'
+export type RuleMode = 'fixed' | 'rotation' | 'on_demand'
 export type RotationUnit = 'week' | 'occurrence'
 export type Recurrence = 'weekly' | 'monthly_day' | 'monthly_weekday'
 export type SwapKind = 'swap' | 'cover'
@@ -108,6 +108,15 @@ export interface Rule {
   slots: Slot[]
   next_date: string | null
   next_person: string | null
+  on_demand: OnDemand | null
+}
+/** Tarefa sem dia marcado: quem fizer aperta "Eu fiz". */
+export interface OnDemand {
+  suggested: { membership_id: number; name: string } | null
+  last_name: string | null
+  last_at: string | null // UTC, sem fuso
+  counts: { membership_id: number; name: string; count: number }[]
+  my_recent_log_id: number | null
 }
 export interface Swap {
   id: number

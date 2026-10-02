@@ -115,3 +115,8 @@ export function nthWeekday(week: number, weekday: number): string {
   const [m, f] = ord[week] ?? ord[1]
   return `${masc ? 'no' : 'na'} ${masc ? m : f} ${WEEKDAYS[weekday]}`
 }
+
+/** Data e hora do servidor (UTC, sem fuso) relativa a hoje: "hoje", "ontem", "há 3 dias". */
+export function since(utc: string, today: string): string {
+  return relative(toIso(new Date(utc.endsWith('Z') ? utc : `${utc}Z`)), today)
+}
