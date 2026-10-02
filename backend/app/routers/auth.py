@@ -46,7 +46,18 @@ def _too_many() -> HTTPException:
     return HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Muitas tentativas. Espere alguns minutos.")
 
 
+# O bcrypt só usa os primeiros 72 bytes (e a versão 5 recusa o resto com erro).
+# Letras com acento ocupam 2 bytes, então o limite em caracteres varia.
+MAX_PASSWORD_BYTES = 72
+
+
 def _ensure_strong(password: str, name: str, email: str) -> None:
+    if len(password.encode()) > MAX_PASSWORD_BYTES:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            "Essa senha é longa demais: o limite é de 72 bytes (cerca de 70 letras sem acento, "
+            "menos com acentos). Use uma frase um pouco mais curta.",
+        )
     problem = password_problem(password, name, email)
     if problem:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, problem)
